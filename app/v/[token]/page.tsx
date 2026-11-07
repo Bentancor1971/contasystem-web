@@ -213,6 +213,15 @@ export default async function VotacionPage({
     detalle: 'Revisá que hayas abierto el link completo tal como llegó al mail.',
   }
 
+  // El link tiene la forma de una credencial pero ya no está en la nube. Casi
+  // siempre es una credencial que no se usó y se dio de baja al terminar la
+  // votación: "revocar las no usadas" borra el token también en el desktop, así
+  // que no queda forma de saber de qué elección era (07/11/2026, A.U.P.).
+  const LINK_NO_VIGENTE = {
+    titulo: 'Este link ya no está vigente',
+    detalle: 'Al terminar una votación, las credenciales que no se usaron se dan de baja.',
+  }
+
   if (!tokenValido(token)) return <Cortada {...LINK_INVALIDO} />
 
   // El token reservado de prueba, antes de crear el cliente admin: que falte la
@@ -245,7 +254,7 @@ export default async function VotacionPage({
   const estado = await buscarCredencial(admin, token)
   // `credencial_inexistente` y `eleccion_inexistente` se responden igual: sin
   // decir cuál de las dos cosas pasó.
-  if (esError(estado)) return <Cortada {...LINK_INVALIDO} />
+  if (esError(estado)) return <Cortada {...LINK_NO_VIGENTE} />
 
   const { eleccion } = estado
   const contacto = eleccion.email_contacto
