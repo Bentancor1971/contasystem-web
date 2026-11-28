@@ -17,6 +17,7 @@ import type {
 } from '@/lib/eventos-types'
 import { datosDepositoDe, esSoloSorteo, formatNumeroSorteo, simboloDe } from '@/lib/eventos-types'
 import { normalizarDatosDepositoMonedas, normalizarMonedas } from '@/lib/eventos'
+import { generarCronograma, hoyUruguay, normalizarConceptos } from '@/lib/eventos-conceptos'
 import { buscarEntradaEmitida } from '@/lib/entradas'
 import { loadGmailAccountForEmpresa } from '@/lib/birthday-template-store'
 import { loadEmpresaBranding } from '@/lib/empresa-branding'
@@ -42,7 +43,11 @@ export interface InscripcionAcuse {
   alimentacion_tipo: string | null
   /** Fase 3 de conceptos (83_): la suma de los agregados y su detalle. Ausente = 0. */
   otros_importe?: number | null
-  items?: { nombre?: string; cantidad?: number; opcion?: string | null; importe?: number; cuotas?: number | null }[] | null
+  items?: { concepto_id?: string; nombre?: string; cantidad?: number; opcion?: string | null; importe?: number; cuotas?: number | null }[] | null
+  /** En cuántas cuotas paga cada concepto ({concepto_id: n}); fase 5 lo muestra como cronograma. */
+  planes?: Record<string, number> | null
+  /** Cuándo se inscribió (la base del cronograma); sin él, hoy. */
+  created_at?: string | null
   moneda_codigo: string
   modalidad: ModalidadInscripcion
   /**
@@ -331,6 +336,26 @@ export function prepararAcuse(
       llevaAlimentacion: !!inscripcion.lleva_alimentacion,
       alimentacionImporte: Number(inscripcion.alimentacion_importe),
       alimentacionTipo: inscripcion.alimentacion_tipo,
+      cronograma: (() => {
+        // Lo que va en cuotas, con los vencimientos del plan publicado. La base
+        // es el día de la inscripción: las cuotas vencidas se suman a la
+        // primera, igual que el desktop al validarla.
+        const planes = inscripcion.planes && typeof inscripcion.planes === 'object' ? inscripcion.planes : {}
+        if (!Object.keys(planes).length) return []
+        const conceptos = normalizarConceptos(evento.conceptos)
+        const base = (inscripcion.created_at || '').slice(0, 10) || hoyUruguay()
+        const items = Array.isArray(inscripcion.items) ? inscripcion.items : []
+        return Object.entries(planes).flatMap(([id, n]) => {
+          const c = conceptos.find(x => x.id === id)
+          if (!c?.plan || !(Number(n) >= 1)) return []
+          const importe = c.clave === 'costo_general' ? Number(inscripcion.importe)
+            : c.clave === 'transporte' ? Number(inscripcion.transporte_importe)
+            : c.clave === 'alimentacion' ? Number(inscripcion.alimentacion_importe)
+            : Number(items.find(it => it.concepto_id === id)?.importe) || 0
+          const nombre = c.clave === 'costo_general' ? 'Inscripción' : c.nombre
+          return generarCronograma(c.plan, Number(n), importe, base).map(q => ({ concepto: nombre, numero: q.numero, importe: q.importe, vencimiento: q.vencimiento }))
+        }).sort((a, b) => (a.vencimiento || '9999').localeCompare(b.vencimiento || '9999'))
+      })(),
       otrosConceptos: (Array.isArray(inscripcion.items) ? inscripcion.items : []).map(it => ({
         nombre: String(it?.nombre || 'Concepto'), cantidad: Math.max(1, Number(it?.cantidad) || 1),
         opcion: it?.opcion ?? null, importe: Number(it?.importe) || 0, cuotas: Number(it?.cuotas) || null,

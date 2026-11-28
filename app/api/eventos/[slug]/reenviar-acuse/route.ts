@@ -114,6 +114,8 @@ export async function POST(
         alimentacion_tipo: (ins.alimentacion_tipo as string | null) ?? null,
         otros_importe: Number(ins.otros_importe ?? 0) || 0,
         items: Array.isArray(ins.items) ? ins.items : [],
+        planes: (ins.planes as Record<string, number> | null) ?? null,
+        created_at: (ins.created_at as string | null) ?? null,
         moneda_codigo: (ins.moneda_codigo as string | null) ?? evento.moneda_codigo,
         modalidad: ((ins.modalidad as ModalidadInscripcion | null) ?? 'reserva'),
         // El estado de HOY, no el del día del alta: si la organización ya

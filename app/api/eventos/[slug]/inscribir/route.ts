@@ -826,6 +826,7 @@ export async function POST(
             alimentacion_tipo: (inserted.alimentacion_tipo as string | null) ?? null,
             otros_importe: otrosImporte,
             items: itemsFinal,
+            planes: planesFinal,
             moneda_codigo: inserted.moneda_codigo as string,
             modalidad: modalidadFinal,
             // Recién nacida: 'pendiente' o 'pagado', nunca 'importado'/'confirmado'.

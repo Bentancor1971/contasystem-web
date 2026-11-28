@@ -94,6 +94,11 @@ export interface ReciboEventoEmailData {
    * con su importe ya multiplicado por la cantidad. `cuotas` = en cuántas paga.
    */
   otrosConceptos?: { nombre: string; cantidad: number; opcion: string | null; importe: number; cuotas?: number | null }[]
+  /**
+   * Fase 5: el cronograma de lo que eligió pagar en cuotas (la primera se paga
+   * en su vencimiento). Vacío o ausente = todo al contado.
+   */
+  cronograma?: { concepto: string; numero: number; importe: number; vencimiento: string | null }[]
   total: number
   monedaCodigo: string
   /**
@@ -380,6 +385,18 @@ export function renderReciboEventoEmail(
             </td>
           </tr>
 
+          ${(d.cronograma || []).length && !aDefinir ? `
+          <!-- Cuotas (fase 5 de conceptos y cuotas) -->
+          <tr>
+            <td style="padding:0 32px 8px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.grayLight};border-radius:6px;overflow:hidden;">
+                <tr style="background-color:${C.accent};"><td colspan="3" style="padding:10px 16px;color:${C.white};font-size:14px;font-weight:bold;">Tus cuotas</td></tr>
+                ${(d.cronograma || []).map((q, i) => `<tr${i % 2 ? ' style="background-color:#fafafa;"' : ''}><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">${esc(q.concepto)} · cuota ${q.numero}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">${q.vencimiento ? esc(q.vencimiento.split('-').reverse().join('/')) : 'sin vencimiento'}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};text-align:right;">${formatImporte(q.importe, M)}</td></tr>`).join('')}
+                <tr><td colspan="3" style="padding:10px 16px;font-size:12px;color:#94949b;">La primera cuota se paga en su vencimiento. Cuando la organización confirme tu inscripción te llega tu link personal, donde registrás los pagos.</td></tr>
+              </table>
+            </td>
+          </tr>` : ''}
+
           ${!confirmada && !esTransferencia && !registroSinCosto && (d.datosDeposito || d.numero) ? `
           <tr>
             <td style="padding:0 32px 8px;">
@@ -452,6 +469,12 @@ export function renderReciboEventoEmail(
     registroSinCosto || confirmada ? (d.numero ? `N.º de inscripción: ${d.numero}` : '') : '',
     registroSinCosto ? '' : aDefinir ? 'Costo: lo informa la organización' : `Total: ${formatImporte(d.total, M)}`,
   ].filter(Boolean)
+  if ((d.cronograma || []).length && !aDefinir) {
+    lineas.push('', 'TUS CUOTAS')
+    for (const q of d.cronograma || []) {
+      lineas.push(`${q.concepto} · cuota ${q.numero} · ${q.vencimiento ? q.vencimiento.split('-').reverse().join('/') : 'sin vencimiento'} · ${formatImporte(q.importe, M)}`)
+    }
+  }
   if (entrada) {
     lineas.push('', 'TU ENTRADA AL EVENTO')
     if (entrada.reciboNumero) lineas.push(`Recibo N.º ${entrada.reciboNumero}`)

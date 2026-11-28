@@ -260,6 +260,8 @@ export async function POST(
             alimentacion_tipo: (insc.alimentacion_tipo as string | null) ?? null,
             otros_importe: Number(insc.otros_importe ?? 0) || 0,
             items: Array.isArray(insc.items) ? insc.items : [],
+            planes: (insc.planes as Record<string, number> | null) ?? null,
+            created_at: (insc.created_at as string | null) ?? null,
             moneda_codigo: monedaPago,
             modalidad: 'pago_transferencia',
             // A propósito sin `estado`: este mail acusa el pago que la persona
