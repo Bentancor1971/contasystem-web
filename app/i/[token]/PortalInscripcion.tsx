@@ -1,0 +1,352 @@
+'use client'
+
+/**
+ * El link personal de la inscripción, del lado del navegador: segundo factor →
+ * estado de cuenta, con "Registrar un pago" y "Sumar un concepto".
+ *
+ * El factor validado se guarda en memoria (nunca en el storage del navegador)
+ * y viaja con cada envío: el server lo revalida siempre.
+ */
+import { useRef, useState } from 'react'
+import { Loader2, Lock, Upload } from 'lucide-react'
+import { generarCronograma, hoyUruguay } from '@/lib/eventos-conceptos'
+import {
+  MAX_COMPROBANTE_BYTES, MEDIOS_PAGO, MIMES_COMPROBANTE, mensajeErrorPortal,
+  type CuentaValidada, type ErrorPortal,
+} from '@/lib/portal-inscripcion-types'
+import { VisualConcepto } from '@/app/e/[slug]/TiendaConceptos'
+
+type Aviso = { titulo: string; detalle: string; tono: 'ok' | 'medio' | 'alto' }
+
+const ESTADO_CUOTA: Record<string, { texto: string; cls: string }> = {
+  paga: { texto: 'Paga', cls: 'text-status-ok' },
+  parcial: { texto: 'Parcial', cls: 'text-amber-deep' },
+  pendiente: { texto: 'Pendiente', cls: 'text-ink-3' },
+  vencida: { texto: 'Vencida', cls: 'text-status-no' },
+}
+const ESTADO_DECL: Record<string, string> = {
+  pendiente: 'En revisión', importado: 'En revisión', validado: 'Registrado', rechazado: 'Rechazado',
+  aplicado: 'Sumado',
+}
+const fecha = (f: string | null | undefined) => (f ? f.slice(0, 10).split('-').reverse().join('/') : 'sin vencimiento')
+
+async function pedir<T>(url: string, body: unknown): Promise<{ ok: true; data: T } | { ok: false; err: ErrorPortal }> {
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' })
+    if (res.status === 429) return { ok: false, err: { error: 'tope' } }
+    const data = await res.json()
+    if (data && typeof data === 'object' && 'error' in data) return { ok: false, err: data as ErrorPortal }
+    return { ok: true, data: data as T }
+  } catch {
+    return { ok: false, err: { error: 'sin_respuesta' } }
+  }
+}
+
+export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
+  token: string; modoFactor: 'cedula' | 'codigo'; verificacionDigitos: number
+}) {
+  const base = `/api/inscripcion/${token}`
+  const [entrada, setEntrada] = useState('')
+  const [factor, setFactor] = useState<string | null>(null)
+  const [datos, setDatos] = useState<CuentaValidada | null>(null)
+  const [aviso, setAviso] = useState<Aviso | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const enVuelo = useRef(false)
+
+  // Pago
+  const [marcadas, setMarcadas] = useState<string[]>([])
+  const [importe, setImporte] = useState('')
+  const [fechaPago, setFechaPago] = useState(hoyUruguay())
+  const [medio, setMedio] = useState<string>('transferencia')
+  const [referencia, setReferencia] = useState('')
+  const [archivo, setArchivo] = useState<File | null>(null)
+  // Agregar
+  const [agregarId, setAgregarId] = useState('')
+  const [agregarCant, setAgregarCant] = useState(1)
+  const [agregarOpcion, setAgregarOpcion] = useState('')
+  const [agregarCuotas, setAgregarCuotas] = useState(0)
+
+  const esCodigo = modoFactor === 'codigo'
+  const factorLimpio = esCodigo ? entrada.trim().toUpperCase().replace(/\s+/g, '') : entrada.replace(/\D/g, '')
+  const factorIncompleto = esCodigo ? factorLimpio.length < 4 : factorLimpio.length !== verificacionDigitos
+
+  const mostrarError = (e: ErrorPortal) => {
+    if (e.error === 'tope') { setAviso({ titulo: 'Demasiados intentos', detalle: 'Esperá un momento y volvé a probar.', tono: 'alto' }); return }
+    if (e.error === 'sin_respuesta') { setAviso({ titulo: 'Sin conexión', detalle: 'Revisá tu conexión y volvé a probar.', tono: 'medio' }); return }
+    const m = mensajeErrorPortal(e)
+    setAviso({ titulo: m.titulo, detalle: m.detalle, tono: m.terminal ? 'alto' : 'medio' })
+  }
+
+  async function cargar(f: string): Promise<boolean> {
+    const r = await pedir<CuentaValidada>(`${base}/validar`, { factor: f })
+    if (!r.ok) { mostrarError(r.err); return false }
+    setDatos(r.data)
+    setFactor(f)
+    return true
+  }
+
+  async function onValidar(e: React.FormEvent) {
+    e.preventDefault()
+    if (enVuelo.current || factorIncompleto) return
+    enVuelo.current = true; setOcupado(true); setAviso(null)
+    const ok = await cargar(factorLimpio)
+    enVuelo.current = false; setOcupado(false)
+    if (ok) setEntrada('')
+    else setEntrada('')
+  }
+
+  if (!datos || !factor) {
+    return (
+      <div className="rise">
+        {aviso && <AvisoCaja a={aviso} />}
+        <form onSubmit={onValidar} className="card p-6 sm:p-7">
+          <div className="flex items-center gap-2 mb-4">
+            <Lock size={16} className="text-amber-deep" aria-hidden />
+            <span className="label-mono">Verificá que sos vos</span>
+          </div>
+          <label htmlFor="factor" className="block text-[17px] leading-relaxed mb-5">
+            {esCodigo
+              ? <>Escribí el <span className="hl hl-thin">código de ingreso</span> que figura en el mail donde te llegó este link.</>
+              : <>Escribí los <span className="hl hl-thin">últimos {verificacionDigitos} dígitos</span> de tu cédula, contando el dígito verificador.</>}
+          </label>
+          <input id="factor" className={`field text-center font-mono ${esCodigo ? 'tracking-[0.2em]' : 'tracking-[0.3em]'}`}
+            value={entrada} autoComplete="off" autoFocus spellCheck={false}
+            inputMode={esCodigo ? undefined : 'numeric'} maxLength={esCodigo ? 40 : verificacionDigitos}
+            onChange={(e) => setEntrada(esCodigo ? e.target.value : e.target.value.replace(/\D/g, ''))} />
+          <button type="submit" className="btn-primary w-full mt-7" disabled={ocupado || factorIncompleto}>
+            {ocupado ? <Loader2 className="animate-spin" size={18} /> : null}
+            Continuar
+          </button>
+        </form>
+      </div>
+    )
+  }
+
+  const { cuenta, declaraciones, agregados, ofrecibles } = datos
+  const M = cuenta.moneda.codigo
+  const nf = new Intl.NumberFormat('es-UY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const fmt = (n: number) => `${cuenta.moneda.simbolo || M} ${nf.format(n)}`
+  const impagas = cuenta.items.flatMap((it) => it.cuotas.filter((q) => q.estado !== 'paga').map((q) => ({ ...q, concepto: it.nombre })))
+  const contadoPendiente = Math.max(0, cuenta.saldo - impagas.reduce((s, q) => s + q.pendiente, 0))
+  const recalcular = (ids: string[]) => {
+    const imp = contadoPendiente + impagas.filter((q) => ids.includes(q.id)).reduce((s, q) => s + q.pendiente, 0)
+    setImporte(imp > 0 ? (Math.round(imp * 100) / 100).toFixed(2) : '')
+  }
+
+  async function enviarPago(e: React.FormEvent) {
+    e.preventDefault()
+    if (enVuelo.current || !factor) return
+    const imp = Math.round((Number(importe) || 0) * 100) / 100
+    if (!(imp > 0)) { setAviso({ titulo: 'Revisá el importe', detalle: 'Tiene que ser mayor que cero.', tono: 'medio' }); return }
+    if (archivo && (archivo.size > MAX_COMPROBANTE_BYTES || !(MIMES_COMPROBANTE as readonly string[]).includes(archivo.type))) {
+      setAviso({ titulo: 'El comprobante no sirve', detalle: 'Tiene que ser una imagen (PNG, JPG, WEBP) o un PDF de hasta 5 MB.', tono: 'medio' }); return
+    }
+    enVuelo.current = true; setOcupado(true); setAviso(null)
+    try {
+      let path: string | null = null
+      if (archivo) {
+        const s = await pedir<{ ok: true; upload_url: string; path: string }>(`${base}/subir`, { factor, mime: archivo.type })
+        if (!s.ok) { mostrarError(s.err); return }
+        const put = await fetch(s.data.upload_url, { method: 'PUT', headers: { 'Content-Type': archivo.type }, body: archivo })
+        if (!put.ok) { setAviso({ titulo: 'No se pudo subir el comprobante', detalle: 'Revisá tu conexión y volvé a probar.', tono: 'medio' }); return }
+        path = s.data.path
+      }
+      const r = await pedir<{ ok: true }>(`${base}/declarar`, {
+        factor, importe: imp, fecha: fechaPago, medio, referencia, cuotas: marcadas,
+        comprobante_path: path, comprobante_mime: archivo?.type ?? null,
+      })
+      if (!r.ok) { mostrarError(r.err); return }
+      setMarcadas([]); setImporte(''); setReferencia(''); setArchivo(null)
+      await cargar(factor)
+      setAviso({ titulo: 'Pago registrado', detalle: 'La organización lo va a revisar. Cuando lo confirme, lo vas a ver en tus pagos.', tono: 'ok' })
+    } finally {
+      enVuelo.current = false; setOcupado(false)
+    }
+  }
+
+  const ofrecible = ofrecibles.find((o) => o.concepto.id === agregarId)
+  async function enviarAgregado(e: React.FormEvent) {
+    e.preventDefault()
+    if (enVuelo.current || !factor || !ofrecible) return
+    enVuelo.current = true; setOcupado(true); setAviso(null)
+    try {
+      const r = await pedir<{ ok: true }>(`${base}/agregar`, {
+        factor, concepto_id: agregarId, cantidad: agregarCant, opcion: agregarOpcion, cuotas: agregarCuotas,
+      })
+      if (!r.ok) { mostrarError(r.err); return }
+      setAgregarId(''); setAgregarCant(1); setAgregarOpcion(''); setAgregarCuotas(0)
+      await cargar(factor)
+      setAviso({ titulo: 'Pedido enviado', detalle: 'Se suma a tu inscripción cuando la organización lo confirme.', tono: 'ok' })
+    } finally {
+      enVuelo.current = false; setOcupado(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6 rise">
+      {aviso && <AvisoCaja a={aviso} />}
+
+      {/* Resumen */}
+      <section className="card p-6">
+        <dl className="grid grid-cols-3 gap-4 text-center">
+          <div><dt className="label-mono">Total</dt><dd className="font-mono text-lg mt-1">{cuenta.total_a_definir ? 'A definir' : fmt(cuenta.total)}</dd></div>
+          <div><dt className="label-mono">Pagado</dt><dd className="font-mono text-lg mt-1">{fmt(cuenta.pagado)}</dd></div>
+          <div><dt className="label-mono">Falta</dt><dd className="font-mono text-lg mt-1 font-semibold">{cuenta.total_a_definir ? '—' : fmt(cuenta.saldo)}</dd></div>
+        </dl>
+      </section>
+
+      {/* Lo que tomó, con sus cuotas */}
+      <section className="card p-6 space-y-4">
+        <p className="label-mono">Tu inscripción</p>
+        {cuenta.items.map((it) => (
+          <div key={it.id} className="space-y-1">
+            <div className="flex justify-between gap-3">
+              <span className="font-medium">{it.nombre}{it.cantidad > 1 ? ` × ${it.cantidad}` : ''}{it.opcion ? ` · ${it.opcion}` : ''}</span>
+              <span className="font-mono">{it.importe > 0 ? fmt(it.importe) : 'Sin costo'}</span>
+            </div>
+            {it.cuotas.length > 0 && (
+              <ul className="pl-2 text-sm font-mono text-ink-2 space-y-0.5">
+                {it.cuotas.map((q) => (
+                  <li key={q.id} className="flex justify-between">
+                    <span>Cuota {q.numero} · {fecha(q.vencimiento)}</span>
+                    <span>{fmt(q.importe)} <span className={`ml-2 ${ESTADO_CUOTA[q.estado]?.cls ?? ''}`}>{ESTADO_CUOTA[q.estado]?.texto ?? q.estado}</span></span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </section>
+
+      {/* Pagos y lo enviado */}
+      {(cuenta.pagos.length > 0 || declaraciones.length > 0 || agregados.length > 0) && (
+        <section className="card p-6 space-y-3">
+          <p className="label-mono">Pagos y pedidos</p>
+          {cuenta.pagos.map((p, i) => (
+            <div key={`p${i}`} className="flex justify-between text-sm"><span>{fecha(p.fecha)} · {p.medio ?? 'Pago'}</span><span className="font-mono">{fmt(p.importe)} <span className="ml-2 text-status-ok">Registrado</span></span></div>
+          ))}
+          {declaraciones.filter((d) => d.estado !== 'validado').map((d) => (
+            <div key={d.id} className="text-sm">
+              <div className="flex justify-between"><span>{fecha(d.fecha)} · {MEDIOS_PAGO.find((m) => m.valor === d.medio)?.etiqueta ?? d.medio}{d.referencia ? ` · ${d.referencia}` : ''}</span>
+                <span className="font-mono">{fmt(d.importe)} <span className={`ml-2 ${d.estado === 'rechazado' ? 'text-status-no' : 'text-amber-deep'}`}>{ESTADO_DECL[d.estado]}</span></span></div>
+              {d.estado === 'rechazado' && d.motivo_rechazo && <p className="text-status-no text-[13px] mt-0.5">Motivo: {d.motivo_rechazo}</p>}
+            </div>
+          ))}
+          {agregados.map((a) => (
+            <div key={a.id} className="text-sm">
+              <div className="flex justify-between"><span>{a.nombre}{a.cantidad > 1 ? ` × ${a.cantidad}` : ''}{a.cuotas ? ` · en ${a.cuotas} cuotas` : ''}</span>
+                <span className="font-mono">{fmt(a.importe)} <span className={`ml-2 ${a.estado === 'rechazado' ? 'text-status-no' : a.estado === 'aplicado' ? 'text-status-ok' : 'text-amber-deep'}`}>{a.estado === 'pendiente' ? 'Por confirmar' : ESTADO_DECL[a.estado]}</span></span></div>
+              {a.estado === 'rechazado' && a.motivo_rechazo && <p className="text-status-no text-[13px] mt-0.5">Motivo: {a.motivo_rechazo}</p>}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Registrar un pago */}
+      {cuenta.puede_declarar && (
+        <form onSubmit={enviarPago} className="card p-6 space-y-4">
+          <p className="label-mono">Registrar un pago</p>
+          {cuenta.datos_deposito && (
+            <div className="rounded-lg bg-paper-2 p-3 text-sm whitespace-pre-line">{cuenta.datos_deposito}</div>
+          )}
+          {impagas.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-sm text-ink-2">¿Qué cuotas pagás? (si no marcás ninguna, se aplica a lo que vence primero)</p>
+              {impagas.map((q) => (
+                <label key={q.id} className="flex items-center gap-3 text-sm cursor-pointer">
+                  <input type="checkbox" className="accent-amber-deep w-4 h-4" checked={marcadas.includes(q.id)}
+                    onChange={(e) => { const n = e.target.checked ? [...marcadas, q.id] : marcadas.filter((x) => x !== q.id); setMarcadas(n); recalcular(n) }} />
+                  <span className="flex-1">{q.concepto} · cuota {q.numero} · {fecha(q.vencimiento)}{q.estado === 'vencida' ? ' · vencida' : ''}</span>
+                  <span className="font-mono">{fmt(q.pendiente)}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div><label className="label-mono block mb-1" htmlFor="imp">Importe ({cuenta.moneda.simbolo})</label>
+              <input id="imp" className="field" type="number" min="0" step="0.01" value={importe} onChange={(e) => setImporte(e.target.value)} /></div>
+            <div><label className="label-mono block mb-1" htmlFor="fec">Fecha del pago</label>
+              <input id="fec" className="field" type="date" value={fechaPago} max={hoyUruguay()} onChange={(e) => setFechaPago(e.target.value)} /></div>
+            <div><label className="label-mono block mb-1" htmlFor="med">Medio</label>
+              <select id="med" className="field" value={medio} onChange={(e) => setMedio(e.target.value)}>
+                {MEDIOS_PAGO.map((m) => <option key={m.valor} value={m.valor}>{m.etiqueta}</option>)}
+              </select></div>
+            <div><label className="label-mono block mb-1" htmlFor="ref">Referencia</label>
+              <input id="ref" className="field" value={referencia} maxLength={80} placeholder="N° de transferencia o de comprobante" onChange={(e) => setReferencia(e.target.value)} /></div>
+          </div>
+          <label className="flex items-center gap-3 text-sm cursor-pointer">
+            <Upload size={16} className="text-amber-deep" aria-hidden />
+            <span className="flex-1">{archivo ? archivo.name : 'Adjuntar el comprobante (imagen o PDF, hasta 5 MB)'}</span>
+            <input type="file" className="sr-only" accept={MIMES_COMPROBANTE.join(',')} onChange={(e) => setArchivo(e.target.files?.[0] ?? null)} />
+          </label>
+          <button type="submit" className="btn-primary w-full" disabled={ocupado || !(Number(importe) > 0)}>
+            {ocupado ? <Loader2 className="animate-spin" size={18} /> : null}
+            Enviar el pago
+          </button>
+        </form>
+      )}
+
+      {/* Sumar un concepto */}
+      {cuenta.puede_agregar && ofrecibles.length > 0 && (
+        <form onSubmit={enviarAgregado} className="card p-6 space-y-4">
+          <p className="label-mono">Sumar a tu inscripción</p>
+          <div className="space-y-2">
+            {ofrecibles.map((o) => (
+              <label key={o.concepto.id} className={`flex items-center gap-3 rounded-lg border p-3 ${agregarId === o.concepto.id ? 'border-ink' : 'border-line'} ${o.concepto.completo ? 'opacity-60' : 'cursor-pointer'}`}>
+                <input type="radio" name="agregar" className="accent-amber-deep" disabled={o.concepto.completo} checked={agregarId === o.concepto.id}
+                  onChange={() => { setAgregarId(o.concepto.id); setAgregarOpcion(o.concepto.opciones[0] ?? ''); setAgregarCuotas(o.concepto.permite_contado ? 0 : (o.concepto.plan?.cuotas_max ?? 0)) }} />
+                <VisualConcepto c={o.concepto} />
+                <span className="flex-1">
+                  <span className="font-medium">{o.concepto.nombre}</span>
+                  {o.concepto.descripcion && <span className="block text-sm text-ink-2">{o.concepto.descripcion}</span>}
+                </span>
+                <span className="font-mono text-sm">{o.concepto.completo ? 'Sin lugares' : o.contado ? `${fmt(o.contado)}${o.concepto.admite_cantidad ? ' c/u' : ''}` : 'Sin costo'}</span>
+              </label>
+            ))}
+          </div>
+          {ofrecible && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {ofrecible.concepto.admite_cantidad && (
+                <div><label className="label-mono block mb-1" htmlFor="cant">Cantidad</label>
+                  <input id="cant" className="field" type="number" min={1} max={ofrecible.concepto.cantidad_max ?? undefined} value={agregarCant}
+                    onChange={(e) => setAgregarCant(Math.max(1, Math.floor(Number(e.target.value) || 1)))} /></div>
+              )}
+              {ofrecible.concepto.opciones.length > 0 && (
+                <div><label className="label-mono block mb-1" htmlFor="op">Opción</label>
+                  <select id="op" className="field" value={agregarOpcion} onChange={(e) => setAgregarOpcion(e.target.value)}>
+                    {ofrecible.concepto.opciones.map((x) => <option key={x} value={x}>{x}</option>)}
+                  </select></div>
+              )}
+              {ofrecible.concepto.permite_financiado && ofrecible.concepto.plan && (
+                <div><label className="label-mono block mb-1" htmlFor="cuo">Forma de pago</label>
+                  <select id="cuo" className="field" value={agregarCuotas} onChange={(e) => setAgregarCuotas(Number(e.target.value))}>
+                    {ofrecible.concepto.permite_contado && <option value={0}>Contado</option>}
+                    {Array.from({ length: ofrecible.concepto.plan.cuotas_max }, (_, i) => <option key={i + 1} value={i + 1}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`}</option>)}
+                  </select></div>
+              )}
+            </div>
+          )}
+          {ofrecible && agregarCuotas > 0 && ofrecible.concepto.plan && (
+            <ul className="text-sm font-mono text-ink-2">
+              {generarCronograma(ofrecible.concepto.plan, agregarCuotas, (ofrecible.en_cuotas ?? ofrecible.contado ?? 0) * agregarCant, hoyUruguay())
+                .map((q) => <li key={q.numero} className="flex justify-between max-w-sm"><span>Cuota {q.numero} · {fecha(q.vencimiento)}</span><span>{fmt(q.importe)}</span></li>)}
+            </ul>
+          )}
+          <button type="submit" className="btn-secondary w-full" disabled={ocupado || !ofrecible || ofrecible.concepto.completo}>
+            {ocupado ? <Loader2 className="animate-spin" size={18} /> : null}
+            Pedir que lo sumen
+          </button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+function AvisoCaja({ a }: { a: Aviso }) {
+  return (
+    <div className={`voto-aviso voto-aviso--${a.tono} mb-2`} role="status">
+      <h2 className="font-display text-xl font-medium leading-tight mb-1">{a.titulo}</h2>
+      <p className="text-ink-2 leading-relaxed">{a.detalle}</p>
+    </div>
+  )
+}

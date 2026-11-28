@@ -281,6 +281,17 @@ export const LIMITES = {
   /** Confirmar sin cambios. Una persona lo hace una vez; margen para el reintento. */
   fichaConfirmar: { nombre: 'ficha_confirmar', limite: 5, ventanaSegundos: 300 },
 
+  // Link personal de la inscripción (/i/[token], 84_): mismo criterio que la
+  // ficha. El bloqueo por credencial (5 fallos → 15 min) lo lleva la base.
+  /** Abrir el link. */
+  portalVer: { nombre: 'portal_ver', limite: 30, ventanaSegundos: 60 },
+  /** Probar el factor y releer el estado de cuenta. */
+  portalValidar: { nombre: 'portal_validar', limite: 20, ventanaSegundos: 60 },
+  /** Pedir la subida de un comprobante (cada una habilita UN PUT a Storage). */
+  portalSubir: { nombre: 'portal_subir', limite: 10, ventanaSegundos: 300 },
+  /** Declarar un pago o sumar un concepto. */
+  portalEnviar: { nombre: 'portal_enviar', limite: 10, ventanaSegundos: 300 },
+
   // Confirmación del cupo de un sorteo (/s/[token]). El token es inadivinable y
   // no hay factor que martillar: esto sólo acota al que prueba links a ciegas.
   /** Abrir el link. */
