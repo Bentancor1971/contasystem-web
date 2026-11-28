@@ -45,6 +45,7 @@ import { loadEventoWebConfig } from '@/lib/evento-web-config'
 import { loadGmailAccountForEmpresa } from '@/lib/birthday-template-store'
 import { enviarAcuseInscripcion, origenPublico } from '@/lib/evento-acuse'
 import { LIMITES, permitido, RESPUESTA_429 } from '@/lib/rate-limit'
+import { enCuotasDe, normalizarConceptos, precioConcepto } from '@/lib/eventos-conceptos'
 import type { CambioDato } from '@/lib/recibo-evento-email'
 
 export const runtime = 'nodejs'
@@ -74,6 +75,13 @@ interface Body {
    * tiene que salir de una moneda que el evento realmente publique.
    */
   moneda_codigo?: unknown
+  /**
+   * Fase 3 de conceptos (83_): los agregados que eligió en la tienda
+   * ([{concepto_id, cantidad, opcion}]) y en cuántas cuotas paga cada concepto
+   * ({concepto_id: n}). Precio, cupo y plan se re-deciden acá: no se confía.
+   */
+  items?: unknown
+  planes?: unknown
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
@@ -385,6 +393,80 @@ export async function POST(
       }
     }
 
+    // ── Conceptos y cuotas (fase 3, 83_) ─────────────────────────────
+    // La tienda: los agregados que eligió, con su precio para esta persona en
+    // esta moneda, y las cuotas de cada concepto según su plan. Todo se
+    // re-decide acá contra lo que publicó el desktop.
+    const conceptos = normalizarConceptos(evento.conceptos)
+    const aDefinirEv = evento.tipo === 'con_costo' && evento.precio_a_definir === true
+    const planesPedidos: Record<string, number> = {}
+    if (!aDefinirEv && body.planes && typeof body.planes === 'object' && !Array.isArray(body.planes)) {
+      for (const [k, v] of Object.entries(body.planes as Record<string, unknown>)) {
+        const n = Math.floor(Number(v))
+        if (n >= 1) planesPedidos[k] = n
+      }
+    }
+    /** Cuotas efectivas de un concepto: lo pedido (hasta el máximo); sólo en cuotas sin pedir = el máximo. */
+    const cuotasDe = (c: (typeof conceptos)[number] | undefined): number => {
+      if (!c || aDefinirEv || !c.permite_financiado || !c.plan) return 0
+      const pedido = planesPedidos[c.id] ?? 0
+      if (pedido >= 1) return Math.min(pedido, c.plan.cuotas_max)
+      return c.permite_contado ? 0 : c.plan.cuotas_max
+    }
+    const planesFinal: Record<string, number> = {}
+    const conClave = (clave: string) => conceptos.find((c) => c.clave === clave && c.activo)
+    // Los tres de siempre: el precio en cuotas reemplaza al de contado.
+    const cg = conClave('costo_general')
+    if (cg && importe > 0 && cuotasDe(cg) > 0) {
+      planesFinal[cg.id] = cuotasDe(cg)
+      importe = enCuotasDe(cg, categoriaIdFinal, part.tipo_participante, moneda, importe)
+    }
+    const tr = conClave('transporte')
+    if (tr && transporteImporte > 0 && cuotasDe(tr) > 0) {
+      planesFinal[tr.id] = cuotasDe(tr)
+      transporteImporte = enCuotasDe(tr, null, part.tipo_participante, moneda, transporteImporte)
+    }
+    const al = conClave('alimentacion')
+    if (al && alimentacionImporte > 0 && cuotasDe(al) > 0) {
+      planesFinal[al.id] = cuotasDe(al)
+      alimentacionImporte = enCuotasDe(al, null, part.tipo_participante, moneda, alimentacionImporte)
+    }
+    // Los agregados.
+    const itemsFinal: { concepto_id: string; nombre: string; cantidad: number; opcion: string | null; importe: number; cuotas: number | null }[] = []
+    const cupoConceptos: Record<string, { cupo: number; por_cantidad: boolean }> = {}
+    const pedidos = Array.isArray(body.items) ? (body.items as Record<string, unknown>[]).slice(0, 30) : []
+    for (const it of pedidos) {
+      const id = str(it?.concepto_id)
+      if (!id || itemsFinal.some((x) => x.concepto_id === id)) continue
+      const c = conceptos.find((x) => x.id === id && !x.clave && x.activo)
+      if (!c) {
+        return NextResponse.json({ error: 'Uno de los conceptos elegidos ya no se ofrece. Recargá la página.' }, { status: 400 })
+      }
+      const cantidad = c.admite_cantidad ? Math.max(1, Math.floor(Number(it?.cantidad) || 1)) : 1
+      if (c.cantidad_max != null && cantidad > c.cantidad_max) {
+        return NextResponse.json({ error: `De "${c.nombre}" se pueden pedir hasta ${c.cantidad_max}.` }, { status: 400 })
+      }
+      let opcion = str(it?.opcion).slice(0, 60) || null
+      if (c.opciones.length && (!opcion || !c.opciones.includes(opcion))) opcion = c.opciones[0]
+      const cuotas = cuotasDe(c)
+      const unitario = precioConcepto(c, categoriaIdFinal, part.tipo_participante, moneda, cuotas > 0)
+      if (unitario == null) {
+        return NextResponse.json({ error: `"${c.nombre}" no tiene precio en esta moneda.` }, { status: 400 })
+      }
+      const importeItem = Math.round(unitario * cantidad * 100) / 100
+      itemsFinal.push({ concepto_id: c.id, nombre: c.nombre, cantidad, opcion, importe: importeItem, cuotas: cuotas > 0 && importeItem > 0 ? cuotas : null })
+      if (cuotas > 0 && importeItem > 0) planesFinal[c.id] = cuotas
+      if (c.cupo != null) cupoConceptos[c.id] = { cupo: Math.max(0, c.cupo - c.usados_desktop), por_cantidad: c.admite_cantidad }
+    }
+    const otrosImporte = Math.round(itemsFinal.reduce((s, x) => s + x.importe, 0) * 100) / 100
+    // Lo financiado no se paga al inscribirse (P4): "pago realizado" sólo
+    // tiene sentido por la parte de contado.
+    const financiado =
+      (cg && planesFinal[cg.id] ? importe : 0) +
+      (tr && planesFinal[tr.id] ? transporteImporte : 0) +
+      (al && planesFinal[al.id] ? alimentacionImporte : 0) +
+      itemsFinal.filter((x) => x.cuotas).reduce((s, x) => s + x.importe, 0)
+
     // Sorteo (opcional, opt-in): sólo si el evento lo tiene, la config web no lo
     // oculta, la persona lo pidió y es elegible. La elegibilidad se re-decide acá
     // contra el tipo de participante resuelto server-side: el flag del body no se
@@ -434,7 +516,8 @@ export async function POST(
     //
     // El total suma tres importes que ya están todos en la moneda elegida: acá
     // nunca se suman monedas distintas.
-    const totalAPagar = importe + transporteImporte + alimentacionImporte
+    const totalAPagar = importe + transporteImporte + alimentacionImporte + otrosImporte
+    const aPagarAhora = Math.round((totalAPagar - financiado) * 100) / 100
     // Precio a definir (81_): siempre preinscripción. El total no existe todavía,
     // así que no hay "ya pagué" posible; el server no le cree al cliente.
     const aDefinir = evento.tipo === 'con_costo' && evento.precio_a_definir === true
@@ -444,7 +527,7 @@ export async function POST(
       evento.permitir_pago_realizado &&
       cfg.permitir_pago_transferencia &&
       !!datosDeposito &&
-      totalAPagar > 0
+      aPagarAhora > 0
         ? 'pago_transferencia'
         : 'reserva'
 
@@ -495,6 +578,10 @@ export async function POST(
       // Sólo tiene sentido si efectivamente declaró pago por transferencia.
       referencia_transferencia: referencia || null,
       estado: estadoInicial,
+      // Fase 3 (83_). Una RPC anterior ignora estas tres llaves.
+      items: itemsFinal,
+      planes: planesFinal,
+      otros_importe: otrosImporte,
     }
     const COLUMNAS_INSERTADAS =
       'id, numero, importe, moneda_codigo, categoria_nombre, tipo_participante, lleva_transporte, transporte_importe, lleva_alimentacion, alimentacion_importe, alimentacion_tipo, modalidad, participa_sorteo, numero_sorteo'
@@ -551,6 +638,8 @@ export async function POST(
           p_transporte_cupo: llevaTransporte && evento.transporte_cupo_maximo != null
             ? Math.max(0, evento.transporte_cupo_maximo - (evento.ocupados_desktop_transporte ?? 0))
             : null,
+          // Sólo si hace falta: la RPC anterior a 83_ no tiene este argumento.
+          ...(Object.keys(cupoConceptos).length ? { p_conceptos_cupo: cupoConceptos } : {}),
         })
 
         if (!rpcErr) {
@@ -561,6 +650,12 @@ export async function POST(
           if (resultado?.error === 'transporte_completo') {
             return NextResponse.json(
               { error: 'Se completó el cupo de transporte' },
+              { status: 409 },
+            )
+          }
+          if (resultado?.error === 'concepto_completo') {
+            return NextResponse.json(
+              { error: `Se completaron los lugares de "${String(resultado.nombre ?? 'un concepto')}". Sacalo y volvé a enviar.` },
               { status: 409 },
             )
           }
@@ -729,6 +824,8 @@ export async function POST(
             lleva_alimentacion: !!inserted.lleva_alimentacion,
             alimentacion_importe: Number(inserted.alimentacion_importe),
             alimentacion_tipo: (inserted.alimentacion_tipo as string | null) ?? null,
+            otros_importe: otrosImporte,
+            items: itemsFinal,
             moneda_codigo: inserted.moneda_codigo as string,
             modalidad: modalidadFinal,
             // Recién nacida: 'pendiente' o 'pagado', nunca 'importado'/'confirmado'.
@@ -770,10 +867,16 @@ export async function POST(
         numero_sorteo_texto: numeroSorteo == null ? null : formatNumeroSorteo(numeroSorteo, evento),
         // Pidió sorteo pero no hubo número: el rango se agotó. El form lo avisa.
         sorteo_completo: participaSorteo && numeroSorteo == null,
+        // Fase 3: lo de la tienda y lo que va en cuotas.
+        items: itemsFinal,
+        planes: planesFinal,
+        otros_importe: otrosImporte,
+        a_pagar_ahora: aPagarAhora,
         total:
           Number(inserted.importe) +
           Number(inserted.transporte_importe) +
-          Number(inserted.alimentacion_importe),
+          Number(inserted.alimentacion_importe) +
+          otrosImporte,
         modalidad: (inserted.modalidad as string) ?? 'reserva',
         // Antes iba al revés (sólo si ya pagó, que es justo cuando no hace
         // falta): una preinscripción sin mail configurado (E9) se quedaba sin

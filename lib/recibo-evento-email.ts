@@ -89,6 +89,11 @@ export interface ReciboEventoEmailData {
   llevaAlimentacion?: boolean
   alimentacionImporte: number
   alimentacionTipo: string | null
+  /**
+   * Conceptos agregados que eligió en la tienda (fase 3 de conceptos), cada uno
+   * con su importe ya multiplicado por la cantidad. `cuotas` = en cuántas paga.
+   */
+  otrosConceptos?: { nombre: string; cantidad: number; opcion: string | null; importe: number; cuotas?: number | null }[]
   total: number
   monedaCodigo: string
   /**
@@ -366,6 +371,7 @@ export function renderReciboEventoEmail(
                 ${d.categoriaNombre ? `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Categoría</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.categoriaNombre)} · ${d.tipoParticipante === 'socio' ? 'Socio' : 'No socio'}</td></tr>` : ''}
                 ${d.llevaTransporte || d.transporteImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Transporte</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}</td></tr>` : ''}
                 ${d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Alimentación</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${d.alimentacionTipo ? esc(d.alimentacionTipo) : 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}</td></tr>` : ''}
+                ${(d.otrosConceptos || []).map(o => `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">${esc(o.nombre)}</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${o.cantidad > 1 ? `${o.cantidad} · ` : ''}${o.opcion ? `${esc(o.opcion)} · ` : ''}${aDefinir ? 'Sí' : o.importe > 0 ? formatImporte(o.importe, M) : 'sin costo'}${o.cuotas && o.cuotas > 0 ? ` · en ${o.cuotas} cuota${o.cuotas === 1 ? '' : 's'}` : ''}</td></tr>`).join('')}
                 <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Modalidad</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : 'Preinscripción (pago después)'}</td></tr>
                 ${confirmada ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Estado</td><td style="padding:10px 16px;font-size:14px;color:#15803d;font-weight:bold;">Confirmada</td></tr>` : ''}
                 ${confirmada && esTransferencia && d.referenciaDeclarada ? `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Referencia declarada</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.referenciaDeclarada)}</td></tr>` : ''}

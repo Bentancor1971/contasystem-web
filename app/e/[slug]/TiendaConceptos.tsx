@@ -1,0 +1,204 @@
+'use client'
+
+/**
+ * La tienda del evento y la forma de pago (docs/eventos-conceptos-cuotas-
+ * propuesta.md, fase 3, en el repo del desktop).
+ *
+ * - `TiendaConceptos`: los conceptos agregados (cena, kit…) como tarjetas con su
+ *   ícono, sticker o imagen, precio para esta persona, cantidad y opción.
+ * - `FormaDePago`: para cada concepto que se puede pagar en cuotas, contado o
+ *   "en N cuotas", con el cronograma a la vista (misma regla que el desktop).
+ *
+ * Los precios, cupos y planes se vuelven a decidir en /inscribir: acá sólo se
+ * muestra y se declara la elección.
+ */
+import type { ComponentType } from 'react'
+import {
+  Bus, Car, Plane, Hotel, BedDouble, Utensils, Coffee, Shirt, BookOpen, FileText, GraduationCap,
+  Laptop, Ticket, Gift, Package, Camera, Music, Mic, Award, Trophy, Star, Heart, Sparkles, Users,
+} from 'lucide-react'
+import { generarCronograma, type ConceptoPublico } from '@/lib/eventos-conceptos'
+
+/** El mismo catálogo de 24 íconos que el desktop (src/lib/conceptos-catalogo.ts). */
+const ICONOS: Record<string, ComponentType<{ className?: string }>> = {
+  Bus, Car, Plane, Hotel, BedDouble, Utensils, Coffee, Shirt, BookOpen, FileText, GraduationCap,
+  Laptop, Ticket, Gift, Package, Camera, Music, Mic, Award, Trophy, Star, Heart, Sparkles, Users,
+}
+
+export function VisualConcepto({ c, grande = false }: { c: Pick<ConceptoPublico, 'visual_tipo' | 'icono' | 'imagen_url' | 'nombre'>; grande?: boolean }) {
+  const caja = grande ? 'w-14 h-14' : 'w-10 h-10'
+  if (c.visual_tipo === 'imagen' && c.imagen_url) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={c.imagen_url} alt="" className={`${caja} rounded-lg object-cover shrink-0 border border-line`} />
+  }
+  if (c.visual_tipo === 'sticker' && c.icono) {
+    return <span className={`${caja} shrink-0 flex items-center justify-center text-2xl`} aria-hidden>{c.icono}</span>
+  }
+  const Icono = c.visual_tipo === 'icono' && c.icono ? ICONOS[c.icono] : null
+  if (Icono) {
+    return (
+      <span className={`${caja} shrink-0 flex items-center justify-center rounded-lg bg-paper-2 text-amber-deep`} aria-hidden>
+        <Icono className={grande ? 'w-7 h-7' : 'w-5 h-5'} />
+      </span>
+    )
+  }
+  return null
+}
+
+export interface SeleccionConcepto { cantidad: number; opcion: string }
+
+export function TiendaConceptos({ conceptos, seleccion, onChange, precio, fmt, aDefinir }: {
+  conceptos: ConceptoPublico[]
+  seleccion: Record<string, SeleccionConcepto>
+  onChange: (s: Record<string, SeleccionConcepto>) => void
+  /** Precio unitario de contado para esta persona; null = sin precio en esta moneda. */
+  precio: (c: ConceptoPublico) => number | null
+  fmt: (n: number) => string
+  aDefinir: boolean
+}) {
+  if (conceptos.length === 0) return null
+  const set = (id: string, v: SeleccionConcepto | null) => {
+    const next = { ...seleccion }
+    if (v) next[id] = v
+    else delete next[id]
+    onChange(next)
+  }
+  return (
+    <div className="border-t border-line pt-5 space-y-3">
+      <p className="label-mono">Además podés sumar</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {conceptos.map((c) => {
+          const sel = seleccion[c.id]
+          const p = precio(c)
+          const sinPrecio = p == null
+          const bloqueado = c.completo || sinPrecio
+          return (
+            <div
+              key={c.id}
+              className={[
+                'rounded-xl border p-3 transition',
+                sel ? 'border-ink bg-paper-2 shadow-[2px_2px_0_var(--color-ink)]' : 'border-line',
+                bloqueado && !sel ? 'opacity-60' : '',
+              ].join(' ')}
+            >
+              <label className={`flex items-start gap-3 ${bloqueado && !sel ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                <input
+                  type="checkbox"
+                  className="accent-amber-deep w-4 h-4 mt-1"
+                  checked={!!sel}
+                  disabled={bloqueado && !sel}
+                  onChange={(e) => set(c.id, e.target.checked ? { cantidad: 1, opcion: c.opciones[0] ?? '' } : null)}
+                />
+                <VisualConcepto c={c} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{c.nombre}</span>
+                    {c.etiqueta && (
+                      <span className="rounded-full bg-amber-deep/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-amber-deep">
+                        {c.etiqueta}
+                      </span>
+                    )}
+                  </span>
+                  {c.descripcion && <span className="block text-sm text-ink-2 mt-0.5">{c.descripcion}</span>}
+                  <span className="block text-sm font-mono text-ink-2 mt-0.5">
+                    {c.completo ? <span className="text-status-no">Sin lugares</span>
+                      : sinPrecio ? 'No disponible en esta moneda'
+                      : !c.con_costo || p === 0 ? 'Sin costo'
+                      : aDefinir ? 'Costo a informar'
+                      : `${fmt(p)}${c.admite_cantidad ? ' c/u' : ''}`}
+                    {c.ultimos && !c.completo && <span className="ml-2 text-amber-deep">Últimos lugares</span>}
+                  </span>
+                </span>
+              </label>
+              {sel && (c.admite_cantidad || c.opciones.length > 0) && (
+                <div className="mt-3 flex flex-wrap gap-3 pl-7">
+                  {c.admite_cantidad && (
+                    <div className="w-24">
+                      <label className="label-mono block mb-1" htmlFor={`cant-${c.id}`}>Cantidad</label>
+                      <input
+                        id={`cant-${c.id}`}
+                        type="number"
+                        min={1}
+                        max={c.cantidad_max ?? undefined}
+                        className="field"
+                        value={sel.cantidad}
+                        onChange={(e) => {
+                          const n = Math.max(1, Math.floor(Number(e.target.value) || 1))
+                          set(c.id, { ...sel, cantidad: c.cantidad_max != null ? Math.min(n, c.cantidad_max) : n })
+                        }}
+                      />
+                    </div>
+                  )}
+                  {c.opciones.length > 0 && (
+                    <div className="flex-1 min-w-[8rem]">
+                      <label className="label-mono block mb-1" htmlFor={`op-${c.id}`}>Opción</label>
+                      <select id={`op-${c.id}`} className="field" value={sel.opcion} onChange={(e) => set(c.id, { ...sel, opcion: e.target.value })}>
+                        {c.opciones.map((o) => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** Un concepto financiable con lo que costaría al contado y en cuotas. */
+export interface LineaFinanciable { concepto: ConceptoPublico; contado: number; enCuotas: number }
+
+const fechaCorta = (f: string | null) => (f ? f.split('-').reverse().join('/') : 'sin vencimiento')
+
+export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase }: {
+  lineas: LineaFinanciable[]
+  cuotas: Record<string, number>
+  onChange: (c: Record<string, number>) => void
+  fmt: (n: number) => string
+  fechaBase: string
+}) {
+  if (lineas.length === 0) return null
+  return (
+    <div className="border-t border-line pt-5 space-y-4">
+      <p className="label-mono">Forma de pago</p>
+      {lineas.map(({ concepto: c, contado, enCuotas }) => {
+        const max = c.plan?.cuotas_max ?? 1
+        const n = cuotas[c.id] ?? (c.permite_contado ? 0 : max)
+        const crono = n > 0 && c.plan ? generarCronograma(c.plan, n, enCuotas, fechaBase) : []
+        return (
+          <div key={c.id} className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="font-medium">{c.nombre}</span>
+              <select
+                className="field w-auto"
+                value={n}
+                onChange={(e) => onChange({ ...cuotas, [c.id]: Number(e.target.value) })}
+                aria-label={`Forma de pago de ${c.nombre}`}
+              >
+                {c.permite_contado && <option value={0}>Contado · {fmt(contado)}</option>}
+                {Array.from({ length: max }, (_, i) => (
+                  <option key={i + 1} value={i + 1}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`} · {fmt(enCuotas)}</option>
+                ))}
+              </select>
+            </div>
+            {crono.length > 0 && (
+              <ul className="space-y-0.5 pl-1 text-sm font-mono text-ink-2">
+                {crono.map((q) => (
+                  <li key={q.numero} className="flex justify-between max-w-sm">
+                    <span>Cuota {q.numero} · {fechaCorta(q.vencimiento)}</span>
+                    <span>{fmt(q.importe)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )
+      })}
+      <p className="text-[12px] text-ink-3">
+        La primera cuota se paga en su vencimiento, no al inscribirte. Te mandamos el detalle por correo.
+      </p>
+    </div>
+  )
+}

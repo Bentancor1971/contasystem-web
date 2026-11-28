@@ -5,6 +5,7 @@
  */
 
 import { simboloMoneda } from '@/lib/format'
+import type { ConceptoPublico } from '@/lib/eventos-conceptos'
 
 export type TipoParticipante = 'socio' | 'no_socio'
 
@@ -303,6 +304,11 @@ export interface EventoRemoto {
   ocupados_desktop?: number | null
   /** Ídem para el cupo propio del transporte. */
   ocupados_desktop_transporte?: number | null
+  /**
+   * Conceptos y planes de cuotas (83_, JSONB). Ver `normalizarConceptos` en
+   * lib/eventos-conceptos.ts; vacío o ausente = evento sin tienda ni cuotas.
+   */
+  conceptos?: unknown
   /** El evento incluye un sorteo (opt-in al inscribirse). Ver docs/supabase/31. */
   sorteo_disponible: boolean
   /**
@@ -753,6 +759,12 @@ export interface EventoPublico {
    * /inscribir no puedan discrepar.
    */
   solo_sorteo: boolean
+  /**
+   * Conceptos del evento (fase 3 de conceptos y cuotas): los agregados que se
+   * ofrecen como tienda y el plan de cuotas de cada concepto, también de los
+   * tres de siempre (clave). Vacío = sin tienda ni cuotas.
+   */
+  conceptos: ConceptoPublico[]
   /** Config web del evento (visibilidad + HTML propio). Nunca null: cae a defaults. */
   config: EventoWebConfig
   /** Datos de depósito/transferencia (null si el evento no los tiene cargados). */
@@ -815,6 +827,8 @@ export interface EventoFormProps {
   permitir_preinscripcion: boolean
   precio_a_definir: boolean
   registro_permitido: RegistroPermitido
+  /** Conceptos agregados y planes de cuotas (ver EventoPublico.conceptos). */
+  conceptos: ConceptoPublico[]
   /** Sólo los flags de visibilidad/obligatoriedad que el form consulta. */
   config: Pick<
     EventoWebConfig,
@@ -859,6 +873,7 @@ export function proyectarEventoFormProps(evento: EventoPublico): EventoFormProps
     permitir_preinscripcion: evento.permitir_preinscripcion,
     precio_a_definir: evento.precio_a_definir,
     registro_permitido: evento.registro_permitido,
+    conceptos: evento.conceptos,
     config: {
       mostrar_apellido: evento.config.mostrar_apellido,
       apellido_obligatorio: evento.config.apellido_obligatorio,

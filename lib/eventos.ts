@@ -41,6 +41,7 @@ import { hashDocumento, normalizeDocumento } from '@/lib/documento'
 import { esCedulaUruguayaValida } from '@/lib/cedula'
 import { esTablaInexistente } from '@/lib/birthday-template-store'
 import { loadEventoWebConfig } from '@/lib/evento-web-config'
+import { conceptosPublicos, normalizarConceptos, type UsoConceptos } from '@/lib/eventos-conceptos'
 
 /**
  * Estados de inscripción que ocupan cupo (evento y transporte).
@@ -418,6 +419,32 @@ export async function proximoNumeroSorteo(
 }
 
 /**
+ * Lo tomado de cada concepto agregado en la web: personas y unidades, de las
+ * inscripciones que ocupan lugar. Sólo hace falta si algún concepto tiene cupo.
+ * Sin 83_ la columna `items` no existe: se cuenta 0 (la web no ofrecía nada).
+ */
+export async function contarUsoConceptos(admin: SupabaseClient, eventoId: string): Promise<UsoConceptos> {
+  const uso: UsoConceptos = new Map()
+  const { data, error } = await admin
+    .from('inscripciones_evento_remoto')
+    .select('items')
+    .eq('evento_id', eventoId)
+    .in('estado', ESTADOS_OCUPAN)
+  if (error) return uso
+  for (const fila of (data ?? []) as { items: unknown }[]) {
+    if (!Array.isArray(fila.items)) continue
+    for (const it of fila.items as { concepto_id?: string; cantidad?: number }[]) {
+      if (!it?.concepto_id) continue
+      const u = uso.get(it.concepto_id) ?? { personas: 0, unidades: 0 }
+      u.personas += 1
+      u.unidades += Math.max(1, Math.floor(Number(it.cantidad) || 1))
+      uso.set(it.concepto_id, u)
+    }
+  }
+  return uso
+}
+
+/**
  * Traduce la ocupación a una banda cualitativa para el semáforo del form.
  * Devuelve null si el evento no tiene cupo (no se muestra semáforo). NUNCA
  * expone el conteo ni el % exacto — sólo la banda (ver EventoPublico.ocupacion_nivel).
@@ -475,6 +502,13 @@ async function loadEventoPublicoImpl(
       // mostrando aunque después apaguen el sorteo en el evento.
       loadSorteosPublicados(admin, ev),
     ])
+
+  // Conceptos y planes de cuotas (83_). El uso sólo se cuenta si algún
+  // agregado tiene cupo: es una consulta más.
+  const conceptos = normalizarConceptos(ev.conceptos)
+  const usoConceptos = conceptos.some(c => !c.clave && c.cupo != null)
+    ? await contarUsoConceptos(admin, ev.id)
+    : new Map() as UsoConceptos
 
   const cupoCompleto = ev.cupo_maximo != null && inscriptos >= ev.cupo_maximo
   const transporteCompleto =
@@ -602,6 +636,8 @@ async function loadEventoPublicoImpl(
     },
     sorteos_publicados: sorteosPublicados,
     solo_sorteo: soloSorteo,
+    // Precio a definir no se financia (P10): los planes no viajan.
+    conceptos: conceptosPublicos(conceptos, usoConceptos).map(c => aDefinir ? { ...c, permite_financiado: false, plan: null } : c),
   }
 }
 

@@ -21,6 +21,8 @@ import type {
   ResolucionPublica,
   TipoParticipante,
 } from '@/lib/eventos-types'
+import { enCuotasDe, hoyUruguay, precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { FormaDePago, TiendaConceptos, type LineaFinanciable, type SeleccionConcepto } from './TiendaConceptos'
 import {
   ALIMENTACION_SIN_RESTRICCION,
   datosDepositoDe,
@@ -256,7 +258,9 @@ export function EventoForm({
   const registroSinCosto =
     evento.tipo !== 'con_costo' &&
     !(evento.transporte.disponible && evento.config.mostrar_transporte && evento.transporte.con_costo) &&
-    !(evento.alimentacion.disponible && evento.config.mostrar_alimentacion && evento.alimentacion.con_costo)
+    !(evento.alimentacion.disponible && evento.config.mostrar_alimentacion && evento.alimentacion.con_costo) &&
+    // Un concepto agregado con costo (fase 3) también es algo que pagar.
+    !(evento.conceptos ?? []).some((c) => !c.clave && c.con_costo)
 
   // ── Moneda elegida ──────────────────────────────────────────────
   // Con una sola moneda no hay nada que elegir: no se muestra el selector y todo
@@ -336,6 +340,9 @@ export function EventoForm({
   const [alimentacionTipo, setAlimentacionTipo] = useState(ALIMENTACION_SIN_RESTRICCION)
   const [alimentacionOtros, setAlimentacionOtros] = useState('')
   const [referenciaTransferencia, setReferenciaTransferencia] = useState('')
+  // Fase 3 de conceptos: lo elegido en la tienda y en cuántas cuotas paga cada concepto.
+  const [agregados, setAgregados] = useState<Record<string, SeleccionConcepto>>({})
+  const [cuotasSel, setCuotasSel] = useState<Record<string, number>>({})
 
   // Obligatorios que quedaron vacíos al intentar continuar. Se marcan todos de
   // una vez (antes salía un toast con el primero nomás, así que había que
@@ -422,6 +429,8 @@ export function EventoForm({
     setAlimentacionTipo(ALIMENTACION_SIN_RESTRICCION)
     setAlimentacionOtros('')
     setReferenciaTransferencia('')
+    setAgregados({})
+    setCuotasSel({})
     // Los campos quedan vacíos de nuevo: arrastrar el resaltado del inscripto
     // anterior sería marcarle errores a alguien que todavía no intentó nada.
     setFaltantes(new Set())
@@ -611,7 +620,52 @@ export function EventoForm({
       : categoriaSel
         ? precioDe(categoriaSel) ?? 0
         : 0
-  const total = categoriaImporte + transporteImporte + alimentacionImporte
+  // ── Tienda y cuotas (fase 3 de conceptos) ────────────────────────
+  // Los precios salen de lo que publicó el desktop; el server los vuelve a
+  // calcular en /inscribir. En cuotas vale el precio financiado (P1).
+  const conceptos = evento.conceptos ?? []
+  const agregadosOfrecidos = conceptos.filter((c) => !c.clave)
+  const categoriaPrecioId = esOtros ? null : (categoriaId || null)
+  const precioAgregado = (c: ConceptoPublico, enCuotas = false) =>
+    precioConcepto(c, categoriaPrecioId, tipo, moneda, enCuotas)
+  const puedeCuotas = (c: ConceptoPublico | undefined): c is ConceptoPublico =>
+    !!c && !aDefinir && c.permite_financiado && !!c.plan
+  const cuotasDe = (c: ConceptoPublico | undefined): number =>
+    !puedeCuotas(c) ? 0 : (cuotasSel[c.id] ?? (c.permite_contado ? 0 : c.plan!.cuotas_max))
+  const conClave = (k: string) => conceptos.find((c) => c.clave === k)
+  const cgConcepto = conClave('costo_general')
+  const trConcepto = conClave('transporte')
+  const alConcepto = conClave('alimentacion')
+  const lineasCuotas: LineaFinanciable[] = []
+  if (puedeCuotas(cgConcepto) && categoriaImporte > 0) {
+    lineasCuotas.push({ concepto: cgConcepto, contado: categoriaImporte, enCuotas: enCuotasDe(cgConcepto, categoriaPrecioId, tipo, moneda, categoriaImporte) })
+  }
+  if (puedeCuotas(trConcepto) && transporteImporte > 0) {
+    lineasCuotas.push({ concepto: trConcepto, contado: transporteImporte, enCuotas: enCuotasDe(trConcepto, null, tipo, moneda, transporteImporte) })
+  }
+  if (puedeCuotas(alConcepto) && alimentacionImporte > 0) {
+    lineasCuotas.push({ concepto: alConcepto, contado: alimentacionImporte, enCuotas: enCuotasDe(alConcepto, null, tipo, moneda, alimentacionImporte) })
+  }
+  const itemsElegidos = Object.entries(agregados).flatMap(([id, sel]) => {
+    const c = agregadosOfrecidos.find((x) => x.id === id)
+    const unit = c ? precioAgregado(c) : null
+    if (!c || unit == null) return []
+    const contado = Math.round(unit * sel.cantidad * 100) / 100
+    const enCuotas = Math.round((precioAgregado(c, true) ?? unit) * sel.cantidad * 100) / 100
+    if (puedeCuotas(c) && contado > 0) lineasCuotas.push({ concepto: c, contado, enCuotas })
+    return [{ concepto: c, sel, contado, enCuotas }]
+  })
+  const efectivo = (c: ConceptoPublico | undefined, contado: number, enCuotas: number) => (cuotasDe(c) > 0 ? enCuotas : contado)
+  const lineaDe = (c: ConceptoPublico | undefined) => lineasCuotas.find((l) => l.concepto.id === c?.id)
+  const categoriaEfectiva = lineaDe(cgConcepto) ? efectivo(cgConcepto, categoriaImporte, lineaDe(cgConcepto)!.enCuotas) : categoriaImporte
+  const transporteEfectivo = lineaDe(trConcepto) ? efectivo(trConcepto, transporteImporte, lineaDe(trConcepto)!.enCuotas) : transporteImporte
+  const alimentacionEfectiva = lineaDe(alConcepto) ? efectivo(alConcepto, alimentacionImporte, lineaDe(alConcepto)!.enCuotas) : alimentacionImporte
+  const otrosImporte = itemsElegidos.reduce((s, it) => s + efectivo(it.concepto, it.contado, it.enCuotas), 0)
+  const enCuotasTotal = lineasCuotas.filter((l) => cuotasDe(l.concepto) > 0).reduce((s, l) => s + l.enCuotas, 0)
+  const total = categoriaEfectiva + transporteEfectivo + alimentacionEfectiva + otrosImporte
+  const planesElegidos = Object.fromEntries(
+    lineasCuotas.map((l) => [l.concepto.id, cuotasDe(l.concepto)] as const).filter(([, n]) => n > 0),
+  )
 
   // U4: el evento cerrado NO le cierra la puerta a quien viene sólo a
   // registrar el pago de una preinscripción que ya tiene (típicamente desde el
@@ -1251,6 +1305,9 @@ export function EventoForm({
           // Moneda de toda la inscripción. El server la re-valida contra las
           // monedas del evento y recalcula los importes: acá sólo se declara.
           moneda_codigo: moneda,
+          // Fase 3: la tienda y las cuotas. El server re-decide precio, cupo y plan.
+          items: itemsElegidos.map((it) => ({ concepto_id: it.concepto.id, cantidad: it.sel.cantidad, opcion: it.sel.opcion || null })),
+          planes: planesElegidos,
         }),
       })
       const data = await res.json()
@@ -1880,6 +1937,23 @@ export function EventoForm({
             </div>
           )}
 
+          {/* Fase 3 de conceptos: la tienda (agregados) y la forma de pago. */}
+          <TiendaConceptos
+            conceptos={agregadosOfrecidos}
+            seleccion={agregados}
+            onChange={setAgregados}
+            precio={(c) => precioAgregado(c)}
+            fmt={(n) => fmt(n)}
+            aDefinir={aDefinir}
+          />
+          <FormaDePago
+            lineas={lineasCuotas}
+            cuotas={cuotasSel}
+            onChange={setCuotasSel}
+            fmt={(n) => fmt(n)}
+            fechaBase={hoyUruguay()}
+          />
+
           {/* Sorteo: opt-in, no cambia el total. Se ofrece SÓLO a quien puede
               participar; al resto se le informa o se le oculta según el caso (ver
               el bloque siguiente). Si el sorteo es para todos, todos son
@@ -2006,12 +2080,21 @@ export function EventoForm({
             </div>
           )}
 
-          {cfg.mostrar_total && !aDefinir && (conCosto || transporteImporte > 0 || alimentacionImporte > 0) && (
-            <div className="flex justify-between items-baseline border-t border-line pt-4">
-              <span className="label-mono">Total</span>
-              <span className="font-mono text-xl font-semibold">
-                {fmt(total)}
-              </span>
+          {cfg.mostrar_total && !aDefinir && (conCosto || transporteImporte > 0 || alimentacionImporte > 0 || otrosImporte > 0) && (
+            <div className="border-t border-line pt-4 space-y-1">
+              <div className="flex justify-between items-baseline">
+                <span className="label-mono">Total</span>
+                <span className="font-mono text-xl font-semibold">
+                  {fmt(total)}
+                </span>
+              </div>
+              {enCuotasTotal > 0 && (
+                <p className="text-sm text-ink-2 text-right font-mono">
+                  {total - enCuotasTotal > 0.005
+                    ? `Ahora ${fmt(total - enCuotasTotal)} · en cuotas ${fmt(enCuotasTotal)}`
+                    : `Todo en cuotas: no pagás nada al inscribirte`}
+                </p>
+              )}
             </div>
           )}
           {aDefinir && (

@@ -109,7 +109,9 @@ export async function POST(
     const documentoHash = hashDocumento(documento)
     const { data: filasInsc, error: inscErr } = await admin
       .from('inscripciones_evento_remoto')
-      .select('id, numero, estado, modalidad, importe, lleva_transporte, transporte_importe, lleva_alimentacion, alimentacion_importe, moneda_codigo, nombre, apellido, mail, categoria_nombre, tipo_participante, alimentacion_tipo, numero_sorteo, created_at')
+      // '*' y no la lista: items / otros_importe existen desde 83_ y una lista
+      // fija rompería el pedido entero antes de aplicarlo.
+      .select('*')
       .eq('evento_id', evento.id)
       .eq('documento_hash', documentoHash)
       .neq('estado', 'anulado')
@@ -220,7 +222,8 @@ export async function POST(
     const total =
       Number(insc.importe) +
       Number(insc.transporte_importe ?? 0) +
-      Number(insc.alimentacion_importe ?? 0)
+      Number(insc.alimentacion_importe ?? 0) +
+      (Number(insc.otros_importe) || 0)
 
     // ── Acuse por email. Va al mail que la persona dejó en su inscripción: acá
     //    no elige destino, así que esto no sirve para mandarle mails a un
@@ -255,6 +258,8 @@ export async function POST(
             lleva_alimentacion: !!insc.lleva_alimentacion,
             alimentacion_importe: Number(insc.alimentacion_importe ?? 0),
             alimentacion_tipo: (insc.alimentacion_tipo as string | null) ?? null,
+            otros_importe: Number(insc.otros_importe ?? 0) || 0,
+            items: Array.isArray(insc.items) ? insc.items : [],
             moneda_codigo: monedaPago,
             modalidad: 'pago_transferencia',
             // A propósito sin `estado`: este mail acusa el pago que la persona

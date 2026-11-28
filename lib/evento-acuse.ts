@@ -40,6 +40,9 @@ export interface InscripcionAcuse {
   lleva_alimentacion: boolean
   alimentacion_importe: number
   alimentacion_tipo: string | null
+  /** Fase 3 de conceptos (83_): la suma de los agregados y su detalle. Ausente = 0. */
+  otros_importe?: number | null
+  items?: { nombre?: string; cantidad?: number; opcion?: string | null; importe?: number; cuotas?: number | null }[] | null
   moneda_codigo: string
   modalidad: ModalidadInscripcion
   /**
@@ -229,7 +232,8 @@ export function prepararAcuse(
   const total =
     Number(inscripcion.importe) +
     Number(inscripcion.transporte_importe) +
-    Number(inscripcion.alimentacion_importe)
+    Number(inscripcion.alimentacion_importe) +
+    (Number(inscripcion.otros_importe) || 0)
 
   // Registro sin costo: evento sin costo cuya inscripción no genera pago. Sus
   // plantillas propias son de flujos de pago (preinscripción a pagar / pago
@@ -327,6 +331,10 @@ export function prepararAcuse(
       llevaAlimentacion: !!inscripcion.lleva_alimentacion,
       alimentacionImporte: Number(inscripcion.alimentacion_importe),
       alimentacionTipo: inscripcion.alimentacion_tipo,
+      otrosConceptos: (Array.isArray(inscripcion.items) ? inscripcion.items : []).map(it => ({
+        nombre: String(it?.nombre || 'Concepto'), cantidad: Math.max(1, Number(it?.cantidad) || 1),
+        opcion: it?.opcion ?? null, importe: Number(it?.importe) || 0, cuotas: Number(it?.cuotas) || null,
+      })),
       total,
       monedaCodigo: inscripcion.moneda_codigo,
       monedaSimbolo,

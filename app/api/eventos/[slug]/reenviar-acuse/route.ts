@@ -60,7 +60,8 @@ export async function POST(
 
     const { data: filas, error } = await admin
       .from('inscripciones_evento_remoto')
-      .select('numero, estado, modalidad, categoria_nombre, tipo_participante, nombre, apellido, mail, importe, lleva_transporte, transporte_importe, lleva_alimentacion, alimentacion_importe, alimentacion_tipo, moneda_codigo, referencia_transferencia, numero_sorteo, created_at')
+      // '*': items / otros_importe existen desde 83_ (ver pago/route.ts).
+      .select('*')
       .eq('evento_id', evento.id)
       .eq('documento_hash', hashDocumento(documentoRaw))
       .neq('estado', 'anulado')
@@ -111,6 +112,8 @@ export async function POST(
         lleva_alimentacion: !!ins.lleva_alimentacion,
         alimentacion_importe: Number(ins.alimentacion_importe ?? 0),
         alimentacion_tipo: (ins.alimentacion_tipo as string | null) ?? null,
+        otros_importe: Number(ins.otros_importe ?? 0) || 0,
+        items: Array.isArray(ins.items) ? ins.items : [],
         moneda_codigo: (ins.moneda_codigo as string | null) ?? evento.moneda_codigo,
         modalidad: ((ins.modalidad as ModalidadInscripcion | null) ?? 'reserva'),
         // El estado de HOY, no el del día del alta: si la organización ya
