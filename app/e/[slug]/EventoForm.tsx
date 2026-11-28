@@ -83,18 +83,19 @@ function describirInscripcionPrevia(
   rechazada: boolean
 } {
   if (p.estado === 'rechazado') {
+    // Desde 65_ la cédula queda libre: puede corregir y anotarse de nuevo.
     return {
       titulo: 'Tu inscripción fue rechazada',
-      detalle:
-        'La organización rechazó esta inscripción. Comunicate con ellos para regularizar tu situación.',
+      detalle: p.motivo_rechazo
+        ? 'La organización rechazó esta inscripción. Abajo va el motivo; si lo podés corregir, anotate de nuevo.'
+        : 'La organización rechazó esta inscripción. Si sabés qué corregir, podés anotarte de nuevo; si no, comunicate con ellos.',
       pendientePago: false,
       rechazada: true,
     }
   }
   // 'confirmado' es el ÚNICO estado que significa que la organización validó
-  // el pago (o dio por buena la inscripción, en un registro sin costo). Ver
-  // docs/supabase/60_eventos_web_fixes.sql: el desktop todavía no lo escribe,
-  // así que hoy ninguna inscripción real llega a este branch.
+  // el pago (o dio por buena la inscripción, en un registro sin costo). Lo
+  // escribe el desktop desde 65_ (marcar_estado_inscripcion_desktop).
   if (p.estado === 'confirmado') {
     return {
       titulo: 'Tu inscripción está confirmada',
@@ -248,6 +249,10 @@ export function EventoForm({
   // menciona pagos: no hay "preinscripción a pagar después", sólo un registro.
   // Un evento sin costo CON transporte o alimentación paga conserva las
   // modalidades de pago normales (todavía hay algo que abonar).
+  // Precio a definir (docs/eventos-puente-propuesta.md §1): sólo preinscripción
+  // y ningún importe a la vista; el total lo informa la organización después.
+  const aDefinir = evento.tipo === 'con_costo' && evento.precio_a_definir === true
+
   const registroSinCosto =
     evento.tipo !== 'con_costo' &&
     !(evento.transporte.disponible && evento.config.mostrar_transporte && evento.transporte.con_costo) &&
@@ -282,12 +287,15 @@ export function EventoForm({
   // importe 0). Si no habilitó ninguna, la inscripción web sigue deshabilitada.
   const pagoRealizadoDisponible =
     !registroSinCosto &&
+    !aDefinir &&
     evento.permitir_pago_realizado &&
     evento.config.permitir_pago_transferencia &&
     !!datosDeposito
-  const preinscripcionDisponible = registroSinCosto
-    ? evento.permitir_preinscripcion || evento.permitir_pago_realizado
-    : evento.permitir_preinscripcion
+  const preinscripcionDisponible = aDefinir
+    ? true
+    : registroSinCosto
+      ? evento.permitir_preinscripcion || evento.permitir_pago_realizado
+      : evento.permitir_preinscripcion
   const modalidadesDisponibles: ModalidadElegida[] = [
     ...(pagoRealizadoDisponible ? (['pago_realizado'] as const) : []),
     ...(preinscripcionDisponible ? (['preinscripcion'] as const) : []),
@@ -721,7 +729,7 @@ export function EventoForm({
               <dd>{resultado.categoria_nombre} · {resultado.tipo_participante === 'socio' ? 'Socio' : 'No socio'}</dd>
             </div>
           )}
-          {!registroSinCosto && (
+          {!registroSinCosto && !aDefinir && (
             <div className="flex justify-between">
               <dt className="text-ink-3">Inscripción</dt>
               <dd>{fmt(resultado.importe, resultado.moneda_codigo)}</dd>
@@ -731,9 +739,11 @@ export function EventoForm({
             <div className="flex justify-between">
               <dt className="text-ink-3">Transporte</dt>
               <dd>
-                {resultado.transporte_importe > 0
-                  ? fmt(resultado.transporte_importe, resultado.moneda_codigo)
-                  : 'Sin costo'}
+                {aDefinir
+                  ? 'Sí'
+                  : resultado.transporte_importe > 0
+                    ? fmt(resultado.transporte_importe, resultado.moneda_codigo)
+                    : 'Sin costo'}
               </dd>
             </div>
           )}
@@ -741,17 +751,25 @@ export function EventoForm({
             <div className="flex justify-between">
               <dt className="text-ink-3">Alimentación</dt>
               <dd>
-                {resultado.alimentacion_tipo ? `${resultado.alimentacion_tipo} · ` : ''}
-                {resultado.alimentacion_importe > 0
-                  ? fmt(resultado.alimentacion_importe, resultado.moneda_codigo)
-                  : 'Sin costo'}
+                {resultado.alimentacion_tipo ? `${resultado.alimentacion_tipo}${aDefinir ? '' : ' · '}` : ''}
+                {aDefinir
+                  ? (resultado.alimentacion_tipo ? '' : 'Sí')
+                  : resultado.alimentacion_importe > 0
+                    ? fmt(resultado.alimentacion_importe, resultado.moneda_codigo)
+                    : 'Sin costo'}
               </dd>
             </div>
           )}
-          {!registroSinCosto && (
+          {!registroSinCosto && !aDefinir && (
             <div className="flex justify-between border-t border-line pt-2 mt-1">
               <dt className="text-ink-3 font-semibold">Total</dt>
               <dd className="font-semibold">{fmt(resultado.total, resultado.moneda_codigo)}</dd>
+            </div>
+          )}
+          {aDefinir && (
+            <div className="flex justify-between border-t border-line pt-2 mt-1">
+              <dt className="text-ink-3 font-semibold">Costo</dt>
+              <dd className="font-semibold">Lo informa la organización</dd>
             </div>
           )}
         </dl>
@@ -762,7 +780,7 @@ export function EventoForm({
             ya manda `datos_deposito` en la moneda de la inscripción (ver POST
             /inscribir): antes esta pantalla se quedaba con la reserva
             confirmada y sin decir a qué cuenta transferir. */}
-        {resultado.modalidad !== 'pago_transferencia' && !registroSinCosto && resultado.datos_deposito && resultado.total > 0 && (
+        {resultado.modalidad !== 'pago_transferencia' && !registroSinCosto && resultado.datos_deposito && (resultado.total > 0 || aDefinir) && (
           <div className="mt-6 rounded-xl border border-ink bg-paper-2 p-5">
             <p className="flex items-center gap-2 label-mono mb-3">
               <Landmark size={15} /> Datos para la transferencia
@@ -794,7 +812,13 @@ export function EventoForm({
   // completar) y le dice CÓMO quedó registrado y si le falta abonar.
   if (yaInscripto) {
     const info = describirInscripcionPrevia(yaInscripto, registroSinCosto)
-    const debeAbonar = info.pendientePago && yaInscripto.total > 0
+    // Con precio a definir el total es provisorio (puede ser 0): igual queda algo por pagar.
+    const debeAbonar = info.pendientePago && (yaInscripto.total > 0 || aDefinir)
+    // La última declaración de pago (docs/eventos-puente-propuesta.md §5): si hay
+    // una a verificar, no se le dice "Falta abonar" como si no hubiera hecho nada.
+    const pagoDeclarado = yaInscripto.ultimo_pago
+    const pagoAVerificar = !!pagoDeclarado && pagoDeclarado.estado !== 'rechazado'
+    const pagoRechazado = pagoDeclarado?.estado === 'rechazado' ? pagoDeclarado : null
     // La cuenta es la de la moneda de SU inscripción —no la del selector—: es en
     // esa moneda en la que quedó registrada y en la que tiene que pagar.
     const depositoPrevia = datosDepositoDe(evento, yaInscripto.moneda_codigo)
@@ -807,6 +831,45 @@ export function EventoForm({
         <p className="text-ink-2 mb-6">
           Esta cédula ya figura inscripta a <strong>{evento.nombre}</strong>. {info.detalle}
         </p>
+
+        {/* Rechazada: el motivo y la salida (65_ liberó la cédula). */}
+        {info.rechazada && (
+          <div className="mb-6 space-y-4">
+            {yaInscripto.motivo_rechazo && (
+              <p className="rounded-lg border border-status-no bg-status-no-bg px-4 py-3 text-sm text-status-no">
+                <strong>Motivo:</strong> {yaInscripto.motivo_rechazo}
+              </p>
+            )}
+            {evento.abierto && (
+              <button
+                type="button"
+                className="btn-primary w-full"
+                onClick={() => { setYaInscripto(null); void verificar({ reinscribir: true }) }}
+              >
+                Anotarme de nuevo
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Declaración de pago a verificar, o rechazada con su motivo. */}
+        {!info.rechazada && pagoAVerificar && (
+          <p className="mb-6 flex items-start gap-2 rounded-lg border border-status-warn bg-status-warn-bg px-4 py-3 text-sm text-status-warn">
+            <AlertCircle size={17} className="mt-0.5 shrink-0" />
+            <span>
+              Declaraste una transferencia{pagoDeclarado!.declarado_at ? ` el ${new Date(pagoDeclarado!.declarado_at).toLocaleDateString('es-UY')}` : ''}
+              {pagoDeclarado!.referencia_mask ? ` (ref. ${pagoDeclarado!.referencia_mask})` : ''}: la organización la está verificando.
+            </span>
+          </p>
+        )}
+        {!info.rechazada && pagoRechazado && (
+          <p className="mb-6 rounded-lg border border-status-no bg-status-no-bg px-4 py-3 text-sm text-status-no">
+            La organización no pudo verificar tu última declaración de pago
+            {pagoRechazado.referencia_mask ? ` (ref. ${pagoRechazado.referencia_mask})` : ''}.
+            {pagoRechazado.motivo_rechazo ? <> <strong>Motivo:</strong> {pagoRechazado.motivo_rechazo}.</> : ''}{' '}
+            Podés declararla de nuevo abajo.
+          </p>
+        )}
 
         <dl className="font-mono text-sm space-y-2 border-t border-line pt-4">
           {yaInscripto.numero && (
@@ -859,9 +922,9 @@ export function EventoForm({
               <dd className="text-right">{yaInscripto.referencia_transferencia}</dd>
             </div>
           )}
-          {!(registroSinCosto && yaInscripto.total === 0) && (
+          {!(registroSinCosto && yaInscripto.total === 0) && !aDefinir && !info.rechazada && (
             <div className="flex justify-between border-t border-line pt-2 mt-1">
-              <dt className="text-ink-3 font-semibold">{debeAbonar ? 'Falta abonar' : 'Total'}</dt>
+              <dt className="text-ink-3 font-semibold">{debeAbonar && !pagoAVerificar ? 'Falta abonar' : 'Total'}</dt>
               <dd className="font-semibold">
                 {fmt(yaInscripto.total, yaInscripto.moneda_codigo)}
               </dd>
@@ -895,7 +958,7 @@ export function EventoForm({
         {/* Declarar la transferencia: SÓLO para la preinscripción impaga. Quien ya
             declaró el pago al inscribirse no tiene nada que registrar acá. */}
         {debeAbonar && cfg.permitir_pago_transferencia && (
-          <RegistrarPago slug={evento.slug} documento={documento.trim()} monedas={monedas} />
+          <RegistrarPago slug={evento.slug} documento={documento.trim()} monedas={monedas} ocultarImportes={aDefinir} />
         )}
 
         {/* Copia del comprobante: se envía al mail que ya está guardado en la
@@ -983,7 +1046,11 @@ export function EventoForm({
     }
   }
 
-  async function verificar() {
+  /**
+   * `reinscribir`: viene del botón "Anotarme de nuevo" de una inscripción
+   * rechazada. La rechazada no bloquea (65_), así que se sigue al formulario.
+   */
+  async function verificar(opts?: { reinscribir?: boolean }) {
     const doc = documento.trim()
     if (doc.replace(/[\s.\-]/g, '').length < 6) {
       toast.error('Ingresá una cédula válida')
@@ -1004,7 +1071,7 @@ export function EventoForm({
       }
       // Ya inscripto: no hay formulario que completar, se le muestra el aviso
       // con su modalidad y estado de pago.
-      if (data.inscripcion_previa) {
+      if (data.inscripcion_previa && !(opts?.reinscribir && data.inscripcion_previa.estado === 'rechazado')) {
         setYaInscripto(data.inscripcion_previa)
         return
       }
@@ -1051,11 +1118,12 @@ export function EventoForm({
       // desde su ficha al inscribir.
       // En un registro sin costo no hay tarifa que anunciar: sólo se confirma la
       // verificación (la distinción socio/no socio sigue importando por el sorteo).
+      // Con precio a definir no hay tarifa que anunciar todavía.
       if (data.tipo_participante === 'socio') {
-        toast.success(registroSinCosto ? 'Socio al día verificado' : 'Se aplica la tarifa Socio')
+        toast.success(registroSinCosto || aDefinir ? 'Socio al día verificado' : 'Se aplica la tarifa Socio')
       } else {
         toast(
-          registroSinCosto ? 'Verificado — completá tus datos' : 'Se aplica la tarifa No socio',
+          registroSinCosto || aDefinir ? 'Verificado — completá tus datos' : 'Se aplica la tarifa No socio',
           { icon: 'ℹ️' },
         )
       }
@@ -1292,6 +1360,7 @@ export function EventoForm({
         slug={evento.slug}
         monedas={monedas}
         onVolver={() => setModalidadElegida(modalidadUnica)}
+        ocultarImportes={aDefinir}
       />
     )
   }
@@ -1381,7 +1450,7 @@ export function EventoForm({
             }}
             disabled={verificando}
           />
-          <button type="button" className="btn-primary shrink-0" onClick={verificar} disabled={verificando}>
+          <button type="button" className="btn-primary shrink-0" onClick={() => void verificar()} disabled={verificando}>
             {verificando ? <Loader2 className="animate-spin" size={16} /> : <Search size={16} />}
             {verificando ? 'Buscando…' : 'Verificar'}
           </button>
@@ -1584,7 +1653,7 @@ export function EventoForm({
           {categoriaVisible && (
           <fieldset>
             <legend className="label-mono mb-3">
-              Categoría{conCosto ? ` · tarifa ${tipo === 'socio' ? 'Socio' : 'No socio'}` : ''}
+              Categoría{conCosto && !aDefinir ? ` · tarifa ${tipo === 'socio' ? 'Socio' : 'No socio'}` : ''}
             </legend>
             <div
               id="categoria-bloque"
@@ -1618,7 +1687,7 @@ export function EventoForm({
                       />
                       <span className="font-medium">{c.nombre}</span>
                     </div>
-                    {conCosto && (
+                    {conCosto && !aDefinir && (
                       <span className="font-mono font-semibold">
                         {c.precio != null ? fmt(c.precio) : '—'}
                       </span>
@@ -1648,7 +1717,7 @@ export function EventoForm({
                     />
                     <span className="font-medium">Otros</span>
                   </div>
-                  {conCosto && precioMaxOtros != null && (
+                  {conCosto && !aDefinir && precioMaxOtros != null && (
                     <span className="font-mono font-semibold">
                       {fmt(precioMaxOtros)}
                     </span>
@@ -1670,7 +1739,7 @@ export function EventoForm({
                     autoFocus
                   />
                   {falta('categoria_otros') && <p id="categoria-otros-error" className="msg-error">Escribí tu categoría</p>}
-                  {conCosto && precioMaxOtros != null && (
+                  {conCosto && !aDefinir && precioMaxOtros != null && (
                     <p className="mt-2 text-[11px] font-mono text-ink-3">
                       Se aplica la tarifa {tipo === 'socio' ? 'Socio' : 'No socio'} más alta del evento
                       ({fmt(precioMaxOtros)}).
@@ -1745,7 +1814,7 @@ export function EventoForm({
                     <span className="block text-sm text-ink-2 mt-0.5">{transp.descripcion}</span>
                   )}
                   <span className="block text-sm font-mono text-ink-2 mt-0.5">
-                    {transp.con_costo ? fmt(precioTransporte) : 'Sin costo'}
+                    {transp.con_costo ? (aDefinir ? 'Costo a informar' : fmt(precioTransporte)) : 'Sin costo'}
                   </span>
                 </span>
               </label>
@@ -1767,7 +1836,7 @@ export function EventoForm({
                     <span className="block text-sm text-ink-2 mt-0.5">{alim.descripcion}</span>
                   )}
                   <span className="block text-sm font-mono text-ink-2 mt-0.5">
-                    {alim.con_costo ? fmt(precioAlimentacion) : 'Sin costo'}
+                    {alim.con_costo ? (aDefinir ? 'Costo a informar' : fmt(precioAlimentacion)) : 'Sin costo'}
                   </span>
                 </span>
               </label>
@@ -1937,13 +2006,19 @@ export function EventoForm({
             </div>
           )}
 
-          {cfg.mostrar_total && (conCosto || transporteImporte > 0 || alimentacionImporte > 0) && (
+          {cfg.mostrar_total && !aDefinir && (conCosto || transporteImporte > 0 || alimentacionImporte > 0) && (
             <div className="flex justify-between items-baseline border-t border-line pt-4">
               <span className="label-mono">Total</span>
               <span className="font-mono text-xl font-semibold">
                 {fmt(total)}
               </span>
             </div>
+          )}
+          {aDefinir && (
+            <p className="border-t border-line pt-4 text-sm text-ink-2">
+              El costo lo informa la organización. Ahora te preinscribís y reservás tu lugar; el
+              importe te lo comunican después.
+            </p>
           )}
 
           {/* "Ya realicé el pago": la persona ya transfirió, así que NO se le

@@ -177,8 +177,10 @@ export async function POST(
 
     // Ya inscripta (dedupe temprano, reemplaza al SELECT suelto que había antes
     // del INSERT — el 23505 de idx_inscripciones_evento_remoto_unica sigue
-    // siendo la garantía real si dos requests se cruzan en el medio).
-    if (previa) {
+    // siendo la garantía real si dos requests se cruzan en el medio). Una
+    // rechazada NO bloquea: desde 65_ la cédula queda libre para corregir y
+    // anotarse de nuevo (docs/eventos-puente-propuesta.md §2).
+    if (previa && previa.estado !== 'rechazado') {
       return NextResponse.json(
         { error: 'Esta cédula ya está inscripta a este evento' },
         { status: 409 },
@@ -433,7 +435,11 @@ export async function POST(
     // El total suma tres importes que ya están todos en la moneda elegida: acá
     // nunca se suman monedas distintas.
     const totalAPagar = importe + transporteImporte + alimentacionImporte
+    // Precio a definir (81_): siempre preinscripción. El total no existe todavía,
+    // así que no hay "ya pagué" posible; el server no le cree al cliente.
+    const aDefinir = evento.tipo === 'con_costo' && evento.precio_a_definir === true
     const modalidadFinal =
+      !aDefinir &&
       modalidad === 'pago_transferencia' &&
       evento.permitir_pago_realizado &&
       cfg.permitir_pago_transferencia &&
@@ -462,6 +468,11 @@ export async function POST(
       empresa_id: evento.empresa_id,
       categoria_id: categoriaIdFinal,
       categoria_nombre: categoriaNombre,
+      // La categoría que tenía la ficha al inscribirse (36_; la RPC la guarda
+      // desde 81_). Con ella el desktop distingue "eligió otra" de "la ficha
+      // cambió después", y no propone revertir lo que cambió el contador.
+      categoria_ficha_id: part.categoria_id ?? null,
+      categoria_ficha_nombre: part.categoria_nombre ?? null,
       tipo_participante: part.tipo_participante,
       socio_id: part.socio_id,
       documento: normalizeDocumento(documento),

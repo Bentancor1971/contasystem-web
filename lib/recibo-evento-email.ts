@@ -104,6 +104,12 @@ export interface ReciboEventoEmailData {
    */
   registroSinCosto?: boolean
   /**
+   * Precio a definir (docs/eventos-puente-propuesta.md §1): el total lo informa
+   * la organización después. Sin importes ni "importe a pagar"; los datos de
+   * depósito y el botón para registrar una transferencia quedan.
+   */
+  precioADefinir?: boolean
+  /**
    * El evento existe sólo para el sorteo (ver `esSoloSorteo`). Manda sobre
    * `registroSinCosto` y sobre `confirmada` en el saludo y el asunto: los dos
    * dicen "te esperamos", y a un sorteo no se va a ningún lado. El número
@@ -242,7 +248,11 @@ export function renderReciboEventoEmail(
   // moneda —la de la inscripción—, así que se resuelve una sola vez.
   const M = d.monedaSimbolo?.trim() || d.monedaCodigo
   const registroSinCosto = d.registroSinCosto === true
+  const aDefinir = d.precioADefinir === true
   const soloSorteo = d.soloSorteo === true
+  const saludoPreinscripcion = aDefinir
+    ? `Tu preinscripción quedó registrada. El costo te lo informa la organización; cuando hagas un pago, registralo en${d.urlPago ? ':' : ' el formulario de inscripción del evento.'}`
+    : `Tu preinscripción quedó registrada. Recuerda realizar el pago correspondiente y registrar el mismo en${d.urlPago ? ':' : ' el formulario de inscripción del evento.'}`
   const esTransferencia = d.modalidad === 'pago_transferencia'
   // Solo sorteo: la fila de fecha pasa a ser el período de registro (ver
   // `eventoFechaFin`). Sin período cargado se muestra la fecha sola, como siempre.
@@ -271,7 +281,7 @@ export function renderReciboEventoEmail(
                 ? 'Tu inscripción quedó registrada. No tenés que hacer nada más; te esperamos. Próximamente recibirás confirmación definitiva.'
                 : esTransferencia
                 ? 'Recibimos tu inscripción y tu declaración de pago. Vamos a verificar la transferencia y te enviaremos recibo con la confirmación definitiva.'
-                : `Tu preinscripción quedó registrada. Recuerda realizar el pago correspondiente y registrar el mismo en${d.urlPago ? ':' : ' el formulario de inscripción del evento.'}`}</p>
+                : saludoPreinscripcion}</p>
             </td>
           </tr>
 
@@ -317,7 +327,7 @@ export function renderReciboEventoEmail(
             </td>
           </tr>` : ''}
 
-          ${!registroSinCosto ? `
+          ${!registroSinCosto && !aDefinir ? `
           <!-- Monto destacado -->
           <tr>
             <td style="padding:20px 32px;">
@@ -354,8 +364,8 @@ export function renderReciboEventoEmail(
                 <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Participante</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.socioNombre)}</td></tr>
                 ${b.mostrar_documento ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Documento</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.socioDocumento)}</td></tr>` : ''}
                 ${d.categoriaNombre ? `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Categoría</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.categoriaNombre)} · ${d.tipoParticipante === 'socio' ? 'Socio' : 'No socio'}</td></tr>` : ''}
-                ${d.llevaTransporte || d.transporteImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Transporte</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}</td></tr>` : ''}
-                ${d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Alimentación</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${d.alimentacionTipo ? esc(d.alimentacionTipo) : 'Sí'}${d.alimentacionImporte > 0 ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}</td></tr>` : ''}
+                ${d.llevaTransporte || d.transporteImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Transporte</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}</td></tr>` : ''}
+                ${d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Alimentación</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${d.alimentacionTipo ? esc(d.alimentacionTipo) : 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}</td></tr>` : ''}
                 <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Modalidad</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : 'Preinscripción (pago después)'}</td></tr>
                 ${confirmada ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Estado</td><td style="padding:10px 16px;font-size:14px;color:#15803d;font-weight:bold;">Confirmada</td></tr>` : ''}
                 ${confirmada && esTransferencia && d.referenciaDeclarada ? `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Referencia declarada</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.referenciaDeclarada)}</td></tr>` : ''}
@@ -370,7 +380,7 @@ export function renderReciboEventoEmail(
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.primary};border-radius:6px;overflow:hidden;">
                 <tr style="background-color:${C.primary};"><td colspan="2" style="padding:10px 16px;color:${C.white};font-size:14px;font-weight:bold;">Datos para el pago</td></tr>
                 ${d.datosDeposito ? `<tr><td colspan="2" style="padding:12px 16px;font-size:13px;color:${C.grayText};">${escNl(d.datosDeposito)}</td></tr>` : ''}
-                <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;width:180px;">Importe a pagar</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${formatImporte(d.total, M)}</td></tr>
+                ${aDefinir ? '' : `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;width:180px;">Importe a pagar</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${formatImporte(d.total, M)}</td></tr>`}
                 ${d.numero ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Referencia de inscripción</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.numero)}</td></tr>` : ''}
               </table>
               <p style="margin:8px 0 0;font-size:12px;color:#94949b;">Después de transferir, registrá el pago con el botón de arriba para que podamos verificarlo.</p>
@@ -383,7 +393,7 @@ export function renderReciboEventoEmail(
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.primary};border-radius:6px;overflow:hidden;">
                 <tr style="background-color:${C.primary};"><td colspan="2" style="padding:10px 16px;color:${C.white};font-size:14px;font-weight:bold;">Pago declarado</td></tr>
                 <tr><td colspan="2" style="padding:12px 16px;font-size:13px;color:${C.grayText};">${escNl(d.datosDeposito)}</td></tr>
-                <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;width:160px;">Importe</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${formatImporte(d.total, M)}</td></tr>
+                ${aDefinir ? '' : `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;width:160px;">Importe</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${formatImporte(d.total, M)}</td></tr>`}
                 ${d.referenciaDeclarada ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Referencia declarada</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.referenciaDeclarada)}</td></tr>` : ''}
               </table>
               <p style="margin:8px 0 0;font-size:12px;color:#94949b;">Vamos a verificar tu transferencia para confirmar la inscripción.</p>
@@ -428,13 +438,13 @@ export function renderReciboEventoEmail(
       ? 'Tu inscripción quedó registrada. No tenés que hacer nada más; te esperamos. Próximamente recibirás confirmación definitiva.'
       : esTransferencia
       ? 'Recibimos tu inscripción y tu declaración de pago. Vamos a verificar la transferencia y te enviaremos recibo con la confirmación definitiva.'
-      : `Tu preinscripción quedó registrada. Recuerda realizar el pago correspondiente y registrar el mismo en${d.urlPago ? `:\n${d.urlPago}` : ' el formulario de inscripción del evento.'}`,
+      : `${saludoPreinscripcion.replace(/:$/, '')}${d.urlPago ? `:\n${d.urlPago}` : ''}`,
     fecha ? `${fechaEtiqueta}: ${fecha}` : '',
     d.categoriaNombre ? `Categoría: ${d.categoriaNombre} (${d.tipoParticipante === 'socio' ? 'Socio' : 'No socio'})` : '',
     `Modalidad: ${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : 'Preinscripción (pago después)'}`,
     confirmada ? 'Estado: Confirmada' : '',
     registroSinCosto || confirmada ? (d.numero ? `N.º de inscripción: ${d.numero}` : '') : '',
-    registroSinCosto ? '' : `Total: ${formatImporte(d.total, M)}`,
+    registroSinCosto ? '' : aDefinir ? 'Costo: lo informa la organización' : `Total: ${formatImporte(d.total, M)}`,
   ].filter(Boolean)
   if (entrada) {
     lineas.push('', 'TU ENTRADA AL EVENTO')
@@ -445,13 +455,14 @@ export function renderReciboEventoEmail(
     lineas.push('', `TU NÚMERO PARA EL SORTEO: ${d.numeroSorteo}`, 'Guardá este número: es el que participa del sorteo.')
   }
   if (!confirmada && esTransferencia && d.datosDeposito) {
-    lineas.push('', 'Pago declarado:', d.datosDeposito, `Importe: ${formatImporte(d.total, M)}`)
+    lineas.push('', 'Pago declarado:', d.datosDeposito)
+    if (!aDefinir) lineas.push(`Importe: ${formatImporte(d.total, M)}`)
     if (d.referenciaDeclarada) lineas.push(`Referencia declarada: ${d.referenciaDeclarada}`)
   }
   if (!confirmada && !esTransferencia && !registroSinCosto && (d.datosDeposito || d.numero)) {
     lineas.push('', 'Datos para el pago:')
     if (d.datosDeposito) lineas.push(d.datosDeposito)
-    lineas.push(`Importe a pagar: ${formatImporte(d.total, M)}`)
+    if (!aDefinir) lineas.push(`Importe a pagar: ${formatImporte(d.total, M)}`)
     if (d.numero) lineas.push(`Referencia de inscripción: ${d.numero}`)
     if (d.urlPago) lineas.push('', `Registrá tu pago acá: ${d.urlPago}`)
   }

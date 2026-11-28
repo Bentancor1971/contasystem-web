@@ -11,7 +11,7 @@
 
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { loadEventoRemotoBySlug, maskMail } from '@/lib/eventos'
+import { elegirVigente, loadEventoRemotoBySlug, maskMail } from '@/lib/eventos'
 import { loadEventoWebConfig } from '@/lib/evento-web-config'
 import { enviarAcuseInscripcion, origenPublico } from '@/lib/evento-acuse'
 import { hashDocumento, normalizeDocumento } from '@/lib/documento'
@@ -58,14 +58,15 @@ export async function POST(
       return NextResponse.json({ error: 'Evento no encontrado' }, { status: 404 })
     }
 
-    const { data: ins, error } = await admin
+    const { data: filas, error } = await admin
       .from('inscripciones_evento_remoto')
-      .select('numero, estado, modalidad, categoria_nombre, tipo_participante, nombre, apellido, mail, importe, lleva_transporte, transporte_importe, lleva_alimentacion, alimentacion_importe, alimentacion_tipo, moneda_codigo, referencia_transferencia, numero_sorteo')
+      .select('numero, estado, modalidad, categoria_nombre, tipo_participante, nombre, apellido, mail, importe, lleva_transporte, transporte_importe, lleva_alimentacion, alimentacion_importe, alimentacion_tipo, moneda_codigo, referencia_transferencia, numero_sorteo, created_at')
       .eq('evento_id', evento.id)
       .eq('documento_hash', hashDocumento(documentoRaw))
       .neq('estado', 'anulado')
-      .limit(1)
-      .maybeSingle()
+      .order('created_at', { ascending: false })
+      .limit(5)
+    const ins = elegirVigente(filas ?? [])
     if (error) {
       return NextResponse.json({ error: 'No se pudo buscar la inscripción' }, { status: 500 })
     }
@@ -73,6 +74,14 @@ export async function POST(
       return NextResponse.json(
         { error: 'No encontramos una inscripción con esa cédula' },
         { status: 404 },
+      )
+    }
+    // Una rechazada no tiene comprobante: la copia salía como una preinscripción
+    // vigente pidiendo pagar (revisión 27/11, §2.3).
+    if (ins.estado === 'rechazado') {
+      return NextResponse.json(
+        { error: 'La organización rechazó esta inscripción: no hay comprobante para reenviar.' },
+        { status: 409 },
       )
     }
 

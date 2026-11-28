@@ -236,6 +236,8 @@ export function prepararAcuse(
   // declarado), que acá no aplican: se ignoran y se usa el recibo branded, ya
   // adaptado para no mencionar pagos (y que sí incluye el número de sorteo).
   const registroSinCosto = evento.tipo !== 'con_costo' && total === 0
+  // Precio a definir (81_): el total es provisorio y no se muestra ni se pide.
+  const precioADefinir = evento.tipo === 'con_costo' && evento.precio_a_definir === true
 
   // Evento que existe sólo para el sorteo: el comprobante habla del sorteo y
   // no del evento. Se resuelve con los mismos flags que el formulario público
@@ -276,7 +278,7 @@ export function prepararAcuse(
     // Vacío si no participa del sorteo: una plantilla propia que use
     // {numero_sorteo} en un evento sin sorteo no muestra nada, no "null".
     numero_sorteo: numeroSorteo ?? '',
-    total: `${monedaSimbolo} ${total.toFixed(2)}`,
+    total: precioADefinir ? 'a informar por la organización' : `${monedaSimbolo} ${total.toFixed(2)}`,
   }
   const varsHtml = Object.fromEntries(
     Object.entries(varsTexto).map(([k, v]) => [k, escapeHtml(v)]),
@@ -330,6 +332,7 @@ export function prepararAcuse(
       monedaSimbolo,
       modalidad: inscripcion.modalidad,
       registroSinCosto,
+      precioADefinir,
       soloSorteo,
       confirmada,
       entrada,

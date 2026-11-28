@@ -12,7 +12,7 @@
 
 import { after, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { loadEventoRemotoBySlug, maskMail } from '@/lib/eventos'
+import { elegirVigente, loadEventoRemotoBySlug, maskMail } from '@/lib/eventos'
 import { loadEventoWebConfig } from '@/lib/evento-web-config'
 import { loadGmailAccountForEmpresa } from '@/lib/birthday-template-store'
 import { enviarAcuseInscripcion } from '@/lib/evento-acuse'
@@ -107,14 +107,16 @@ export async function POST(
     }
 
     const documentoHash = hashDocumento(documento)
-    const { data: insc, error: inscErr } = await admin
+    const { data: filasInsc, error: inscErr } = await admin
       .from('inscripciones_evento_remoto')
-      .select('id, numero, estado, modalidad, importe, lleva_transporte, transporte_importe, lleva_alimentacion, alimentacion_importe, moneda_codigo, nombre, apellido, mail, categoria_nombre, tipo_participante, alimentacion_tipo, numero_sorteo')
+      .select('id, numero, estado, modalidad, importe, lleva_transporte, transporte_importe, lleva_alimentacion, alimentacion_importe, moneda_codigo, nombre, apellido, mail, categoria_nombre, tipo_participante, alimentacion_tipo, numero_sorteo, created_at')
       .eq('evento_id', evento.id)
       .eq('documento_hash', documentoHash)
       .neq('estado', 'anulado')
-      .limit(1)
-      .maybeSingle()
+      .order('created_at', { ascending: false })
+      .limit(5)
+    // Con una rechazada y una nueva conviven dos filas: el pago va a la vigente.
+    const insc = elegirVigente(filasInsc ?? [])
 
     if (inscErr) {
       console.error('[pago] error buscando la inscripción:', inscErr)
@@ -176,10 +178,14 @@ export async function POST(
         // cualquiera que la supiera podía hasta ahora borrar la referencia real
         // con una inventada.
         if (!insc.numero || numeroDeclarado !== insc.numero) {
+          // `requiere_numero` le dice al formulario que pida el número: antes no
+          // lo pedía y la persona quedaba sin salida (revisión 27/11, §2.3).
           return NextResponse.json(
             {
-              error:
-                'Ya hay una declaración de pago para esta inscripción. Indicá el N° de inscripción de tu acuse para actualizarla.',
+              error: numeroDeclarado
+                ? 'El N° de inscripción no coincide con el de tu acuse.'
+                : 'Ya tenés una transferencia declarada sin verificar. Para reemplazarla, indicá el N° de inscripción que figura en el mail de tu inscripción.',
+              requiere_numero: true,
             },
             { status: 409 },
           )

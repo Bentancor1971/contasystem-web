@@ -145,8 +145,10 @@ export default async function EntradaPage({
   // Re-dibujamos el QR sobre la URL canónica: sirve de respaldo para quien
   // abrió el link pero no tiene a mano la imagen del mail.
   const origen = await origenPublicoDesdeHeaders()
+  // Anulada: el texto ya lo dice en rojo, pero el QR a la vista se veía como
+  // una entrada que vale (docs/eventos-puente-propuesta.md §4). No se dibuja.
   const svg =
-    e && resultado !== 'no_encontrada'
+    e && resultado !== 'no_encontrada' && resultado !== 'anulada'
       ? await qrSvg(origen ? `${origen}/a/${e.token}` : e.token)
       : null
 

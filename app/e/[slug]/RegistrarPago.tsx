@@ -75,8 +75,15 @@ export function RegistrarPago({
   documento: documentoFijo,
   monedas,
   onVolver,
+  ocultarImportes = false,
 }: {
   slug: string
+  /**
+   * Precio a definir: el total de la inscripción es provisorio y la persona no
+   * lo ve. Se declara la transferencia sin importe; el importe lo registra la
+   * organización al conciliarla (docs/eventos-puente-propuesta.md, E-D1).
+   */
+  ocultarImportes?: boolean
   /** Monedas del evento: sólo para saber con qué símbolo mostrar los importes. */
   monedas: MonedaEvento[]
   /**
@@ -99,6 +106,11 @@ export function RegistrarPago({
   const [referencia, setReferencia] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [resultado, setResultado] = useState<Resultado | null>(null)
+  // Ya había una declaración sin verificar: para reemplazarla hay que probar que
+  // es la misma persona con el N° de inscripción del mail (la cédula sola es un
+  // dato semipúblico). Hasta acá el formulario no lo pedía y quedaba sin salida.
+  const [pedirNumero, setPedirNumero] = useState(false)
+  const [numeroInscripcion, setNumeroInscripcion] = useState('')
 
   const doc = (documentoFijo ?? documento).trim()
   // Sin cédula dada hay que verificarla primero: la referencia recién se pide
@@ -146,10 +158,15 @@ export function RegistrarPago({
       const res = await fetch(`/api/eventos/${slug}/pago`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documento: doc, referencia: referencia.trim() }),
+        body: JSON.stringify({
+          documento: doc,
+          referencia: referencia.trim(),
+          ...(pedirNumero && numeroInscripcion.trim() ? { numero: numeroInscripcion.trim() } : {}),
+        }),
       })
       const data = await res.json()
       if (!res.ok) {
+        if (data.requiere_numero) setPedirNumero(true)
         toast.error(data.error ?? 'No se pudo registrar el pago')
         return
       }
@@ -181,12 +198,14 @@ export function RegistrarPago({
               <dd className="font-semibold">{resultado.numero}</dd>
             </div>
           )}
-          <div className="flex justify-between">
-            <dt className="text-ink-3">Total de tu inscripción</dt>
-            <dd className="font-semibold">
-              {formatImporte(resultado.total, resultado.moneda_codigo, monedas)}
-            </dd>
-          </div>
+          {!ocultarImportes && (
+            <div className="flex justify-between">
+              <dt className="text-ink-3">Total de tu inscripción</dt>
+              <dd className="font-semibold">
+                {formatImporte(resultado.total, resultado.moneda_codigo, monedas)}
+              </dd>
+            </div>
+          )}
         </dl>
         {resultado.mail_mask && (
           <p className="text-[12px] text-ink-3 mt-4">
@@ -243,6 +262,26 @@ export function RegistrarPago({
           disabled={enviando}
         />
       </div>
+      {pedirNumero && (
+        <div>
+          <label htmlFor="pago-numero" className="label-mono block mb-1">
+            N° de inscripción *
+          </label>
+          <input
+            id="pago-numero"
+            className="field"
+            placeholder="Está en el mail de tu inscripción"
+            value={numeroInscripcion}
+            onChange={(e) => setNumeroInscripcion(e.target.value)}
+            maxLength={40}
+            disabled={enviando}
+          />
+          <p className="text-[12px] text-ink-3 mt-1">
+            Ya tenés una transferencia declarada sin verificar. Con el N° de inscripción la
+            reemplazamos por esta (por ejemplo, si la referencia estaba mal).
+          </p>
+        </div>
+      )}
       <button type="submit" className="btn-primary w-full" disabled={enviando}>
         {enviando ? <Loader2 className="animate-spin" size={16} /> : <Landmark size={16} />}
         {enviando ? 'Registrando…' : 'Registrar pago'}
@@ -346,15 +385,33 @@ export function RegistrarPago({
                 <dd className="text-right">{previa.categoria_nombre}</dd>
               </div>
             )}
-            <div className="flex justify-between border-t border-line pt-2 mt-1">
-              <dt className="text-ink-3 font-semibold">
-                {tienePagoParaDeclarar(previa) ? 'Falta abonar' : 'Total'}
-              </dt>
-              <dd className="font-semibold">
-                {formatImporte(previa.total, previa.moneda_codigo, monedas)}
-              </dd>
-            </div>
+            {!ocultarImportes && (
+              <div className="flex justify-between border-t border-line pt-2 mt-1">
+                <dt className="text-ink-3 font-semibold">
+                  {tienePagoParaDeclarar(previa) && !(previa.ultimo_pago && previa.ultimo_pago.estado !== 'rechazado')
+                    ? 'Falta abonar'
+                    : 'Total'}
+                </dt>
+                <dd className="font-semibold">
+                  {formatImporte(previa.total, previa.moneda_codigo, monedas)}
+                </dd>
+              </div>
+            )}
           </dl>
+          {previa.ultimo_pago && previa.ultimo_pago.estado !== 'rechazado' && (
+            <p className="text-sm text-status-warn">
+              Ya declaraste una transferencia
+              {previa.ultimo_pago.referencia_mask ? ` (ref. ${previa.ultimo_pago.referencia_mask})` : ''}: la
+              organización la está verificando. Si querés corregirla, cargá la nueva abajo.
+            </p>
+          )}
+          {previa.ultimo_pago?.estado === 'rechazado' && (
+            <p className="text-sm text-status-no">
+              La organización no pudo verificar tu última declaración
+              {previa.ultimo_pago.motivo_rechazo ? `: ${previa.ultimo_pago.motivo_rechazo}` : ''}. Podés
+              declararla de nuevo.
+            </p>
+          )}
 
           {tienePagoParaDeclarar(previa) ? (
             campoReferencia

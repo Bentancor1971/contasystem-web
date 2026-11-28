@@ -275,6 +275,11 @@ export interface EventoRemoto {
   /** Modalidades ofrecidas antes de pedir la cédula (las setea el desktop). */
   permitir_pago_realizado: boolean
   permitir_preinscripcion: boolean
+  /**
+   * El total se fija después, persona por persona, en el desktop (81_). null/
+   * ausente = columna anterior a la migración: se trata como false.
+   */
+  precio_a_definir?: boolean | null
   /** Política de admisión. La setea el desktop; default 'todos'. */
   registro_permitido: RegistroPermitido
   /** Cómo se decide "al día" (ver ModoToleranciaEvento). null = columna anterior a la migración 68. */
@@ -761,6 +766,12 @@ export interface EventoPublico {
   permitir_pago_realizado: boolean
   permitir_preinscripcion: boolean
   /**
+   * Precio a definir (docs/eventos-puente-propuesta.md §1): el total lo fija la
+   * organización después. La web ofrece sólo preinscripción y no muestra
+   * importes: los precios cargados son de referencia, no el total.
+   */
+  precio_a_definir: boolean
+  /**
    * Política de admisión del evento. Se expone para que el formulario explique
    * el rechazo; el veredicto por cédula viaja en ResolucionPublica y se
    * re-decide server-side al inscribir.
@@ -802,6 +813,7 @@ export interface EventoFormProps {
   datos_deposito_monedas: Record<string, string>
   permitir_pago_realizado: boolean
   permitir_preinscripcion: boolean
+  precio_a_definir: boolean
   registro_permitido: RegistroPermitido
   /** Sólo los flags de visibilidad/obligatoriedad que el form consulta. */
   config: Pick<
@@ -845,6 +857,7 @@ export function proyectarEventoFormProps(evento: EventoPublico): EventoFormProps
     datos_deposito_monedas: evento.datos_deposito_monedas,
     permitir_pago_realizado: evento.permitir_pago_realizado,
     permitir_preinscripcion: evento.permitir_preinscripcion,
+    precio_a_definir: evento.precio_a_definir,
     registro_permitido: evento.registro_permitido,
     config: {
       mostrar_apellido: evento.config.mostrar_apellido,
@@ -981,6 +994,28 @@ export interface InscripcionPrevia {
    * ofrece el reenvío. El mail en claro nunca baja al navegador.
    */
   mail_mask: string | null
+  /**
+   * Por qué la organización rechazó la inscripción (sólo con estado
+   * 'rechazado'). Lo escribe el operador del desktop; la persona lo ve para
+   * corregir y anotarse de nuevo.
+   */
+  motivo_rechazo: string | null
+  /**
+   * La última declaración de pago de esta inscripción, si hizo alguna. Con ella
+   * la web deja de decir "Falta abonar" a quien ya declaró, y le muestra el
+   * rechazo con su motivo (docs/eventos-puente-propuesta.md §5).
+   */
+  ultimo_pago: PagoDeclaradoPrevio | null
+}
+
+/** Lo que la persona ve de su última declaración de pago. */
+export interface PagoDeclaradoPrevio {
+  /** 'pendiente' (sin bajar) e 'importado' (la organización la tiene) = a verificar. */
+  estado: 'pendiente' | 'importado' | 'rechazado'
+  declarado_at: string
+  /** Últimos caracteres de la referencia: alcanza para reconocerla, no la expone entera. */
+  referencia_mask: string | null
+  motivo_rechazo: string | null
 }
 
 /** Resultado interno de resolver la cédula. NUNCA se serializa al cliente. */

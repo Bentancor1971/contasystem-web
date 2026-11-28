@@ -515,6 +515,8 @@ async function loadEventoPublicoImpl(
    * manda el desktop.
    */
   const yaSeRealizo = fechaYaPaso(ev.fecha_fin ?? ev.fecha_inicio)
+  // Precio a definir (81_): sólo un evento con costo puede serlo.
+  const aDefinir = ev.tipo === 'con_costo' && ev.precio_a_definir === true
   let titulo: string | null = null
   let motivo: string | null = null
   if (ev.estado !== 'abierto') {
@@ -558,8 +560,11 @@ async function loadEventoPublicoImpl(
     datos_deposito: ev.datos_deposito,
     datos_deposito_monedas: normalizarDatosDepositoMonedas(ev),
     // Default TRUE si la columna viene null (eventos previos a la migración 29).
-    permitir_pago_realizado: ev.permitir_pago_realizado !== false,
-    permitir_preinscripcion: ev.permitir_preinscripcion !== false,
+    // Precio a definir: sólo preinscripción, aunque el desktop mandara otra cosa
+    // (defensa en profundidad; el desktop ya las manda forzadas).
+    permitir_pago_realizado: aDefinir ? false : ev.permitir_pago_realizado !== false,
+    permitir_preinscripcion: aDefinir ? true : ev.permitir_preinscripcion !== false,
+    precio_a_definir: aDefinir,
     registro_permitido: normalizarRegistroPermitido(ev.registro_permitido),
     categorias,
     categorias_socio: categoriasSocio,
@@ -736,15 +741,17 @@ export async function consultarSorteoPorCedula(
   }
 
   // No salió. ¿Participaba? Se busca su número en la inscripción web.
-  const { data: insc, error: errInsc } = await admin
+  const { data: filasInsc, error: errInsc } = await admin
     .from('inscripciones_evento_remoto')
-    .select('numero_sorteo')
+    .select('numero_sorteo, estado, created_at')
     .eq('evento_id', ev.id)
     .eq('documento_hash', hash)
     .neq('estado', 'anulado')
-    .limit(1)
-    .maybeSingle()
+    .order('created_at', { ascending: false })
+    .limit(5)
   if (errInsc) throw new Error(`Error consultando la inscripción: ${errInsc.message}`)
+  // Con una rechazada y una nueva conviven dos filas: la que vale es la vigente.
+  const insc = elegirVigente(filasInsc ?? [])
   const numero = (insc?.numero_sorteo as number | null | undefined) ?? null
   return {
     resultado: insc ? 'ninguno' : 'sin_registro',
@@ -1088,26 +1095,69 @@ function maskTelefono(v: string): string | null {
 }
 
 /**
- * Inscripción vigente de una cédula en un evento, o null si no se inscribió.
- * Mismo criterio de vigencia que el dedupe de POST /inscribir (todo salvo
- * 'anulado'): si acá devuelve algo, ese endpoint devolvería 409.
+ * De varias inscripciones de la misma cédula (ordenadas de la más nueva a la
+ * más vieja), la que vale: la vigente —ni anulada ni rechazada— y, si no hay,
+ * la más nueva. Desde 65_ una rechazada no bloquea la cédula, así que pueden
+ * convivir una rechazada y una nueva; sin esto cada consulta tomaba cualquiera.
+ */
+export function elegirVigente<T extends { estado?: unknown }>(filas: T[]): T | null {
+  return filas.find((f) => f.estado !== 'rechazado' && f.estado !== 'anulado') ?? filas[0] ?? null
+}
+
+/** Últimos 4 caracteres de una referencia, para reconocerla sin exponerla. */
+function maskReferencia(ref: string | null | undefined): string | null {
+  const r = (ref ?? '').trim()
+  if (!r) return null
+  return r.length <= 4 ? '•••' : `•••${r.slice(-4)}`
+}
+
+/**
+ * Inscripción de una cédula en un evento, o null si no se inscribió: la
+ * vigente, o la última rechazada si no hay otra (ver `elegirVigente`).
+ *
+ * El dedupe de POST /inscribir bloquea sólo si lo que vuelve NO está
+ * rechazado: una rechazada se puede volver a anotar (65_).
  */
 export async function buscarInscripcionPrevia(
   admin: SupabaseClient,
   eventoId: string,
   documento: string,
 ): Promise<InscripcionPrevia | null> {
-  const { data, error } = await admin
+  const { data: filas, error } = await admin
     .from('inscripciones_evento_remoto')
-    .select('numero, estado, modalidad, categoria_nombre, importe, transporte_importe, alimentacion_importe, moneda_codigo, referencia_transferencia, mail, nombre, apellido')
+    .select('id, numero, estado, modalidad, categoria_nombre, importe, transporte_importe, alimentacion_importe, moneda_codigo, referencia_transferencia, mail, nombre, apellido, motivo_rechazo, created_at')
     .eq('evento_id', eventoId)
     .eq('documento_hash', hashDocumento(documento))
     .neq('estado', 'anulado')
-    .limit(1)
-    .maybeSingle()
+    .order('created_at', { ascending: false })
+    .limit(5)
   if (error) throw new Error(`Error buscando inscripción previa: ${error.message}`)
+  const data = elegirVigente(filas ?? [])
   if (!data) return null
   const modalidad = (data.modalidad as InscripcionPrevia['modalidad']) ?? 'reserva'
+
+  // La última declaración de pago. `motivo_rechazo` es de 81_: si la columna
+  // todavía no existe se reintenta sin ella, para no romper el lookup.
+  let ultimoPago: InscripcionPrevia['ultimo_pago'] = null
+  const consultarPago = (columnas: string) => admin
+    .from('pagos_evento_remoto')
+    .select(columnas)
+    .eq('inscripcion_id', data.id as string)
+    .order('declarado_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  let pago = await consultarPago('estado, declarado_at, referencia, motivo_rechazo')
+  if (pago.error) pago = await consultarPago('estado, declarado_at, referencia')
+  if (!pago.error && pago.data) {
+    const p = pago.data as unknown as Record<string, unknown>
+    ultimoPago = {
+      estado: (p.estado as 'pendiente' | 'importado' | 'rechazado') ?? 'pendiente',
+      declarado_at: (p.declarado_at as string) ?? '',
+      referencia_mask: maskReferencia(p.referencia as string | null),
+      motivo_rechazo: p.estado === 'rechazado' ? ((p.motivo_rechazo as string | null) ?? null) : null,
+    }
+  }
+
   return {
     numero: (data.numero as string | null) ?? null,
     estado: data.estado as InscripcionPrevia['estado'],
@@ -1130,6 +1180,9 @@ export async function buscarInscripcionPrevia(
         : null,
     // Enmascarado: es el destino del reenvío de copia, no un dato para mostrar.
     mail_mask: maskMail(((data.mail as string | null) ?? '').trim()),
+    motivo_rechazo:
+      data.estado === 'rechazado' ? ((data.motivo_rechazo as string | null) ?? null) : null,
+    ultimo_pago: ultimoPago,
   }
 }
 
