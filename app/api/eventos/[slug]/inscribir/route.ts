@@ -241,7 +241,7 @@ export async function POST(
     const politica = normalizarRegistroPermitido(evento.registro_permitido)
     if (!puedeInscribirse(politica, part.tipo_participante, part.encontrado)) {
       return NextResponse.json(
-        { error: motivoNoPuedeInscribirse(politica) },
+        { error: motivoNoPuedeInscribirse(politica, evento.email_contacto) },
         { status: 403 },
       )
     }

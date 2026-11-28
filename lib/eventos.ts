@@ -636,6 +636,7 @@ async function loadEventoPublicoImpl(
     },
     sorteos_publicados: sorteosPublicados,
     solo_sorteo: soloSorteo,
+    email_contacto: (ev.email_contacto || '').trim() || null,
     // Precio a definir no se financia (P10): los planes no viajan.
     conceptos: conceptosPublicos(conceptos, usoConceptos).map(c => aDefinir ? { ...c, permite_financiado: false, plan: null } : c),
   }

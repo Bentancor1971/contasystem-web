@@ -182,12 +182,14 @@ export function esEstadoSocio(
 }
 
 /** Texto que ve quien queda excluido por la política del evento. */
-export function motivoNoPuedeInscribirse(politica: RegistroPermitido): string {
+export function motivoNoPuedeInscribirse(politica: RegistroPermitido, emailContacto?: string | null): string {
+  // Con el mail del evento, el "consultá" dice adónde (prolijidad, tanda 4).
+  const org = emailContacto ? `consultá con la organización (${emailContacto})` : 'consultá con la organización'
   if (politica === 'socios_al_dia') {
-    return 'Este evento es sólo para socios al día. Si sos socio y tenés cuotas pendientes, o tu registro figura dado de baja, regularizá tu situación o consultá con la organización.'
+    return `Este evento es sólo para socios al día. Si sos socio y tenés cuotas pendientes, o tu registro figura dado de baja, regularizá tu situación o ${org}.`
   }
   if (politica === 'padron') {
-    return 'Este evento es sólo para personas registradas en nuestra base. Si creés que deberías estarlo, consultá con la organización.'
+    return `Este evento es sólo para personas registradas en nuestra base. Si creés que deberías estarlo, ${org}.`
   }
   return ''
 }
@@ -765,6 +767,8 @@ export interface EventoPublico {
    * tres de siempre (clave). Vacío = sin tienda ni cuotas.
    */
   conceptos: ConceptoPublico[]
+  /** Mail de contacto que cargó el desktop (texto), o null. */
+  email_contacto: string | null
   /** Config web del evento (visibilidad + HTML propio). Nunca null: cae a defaults. */
   config: EventoWebConfig
   /** Datos de depósito/transferencia (null si el evento no los tiene cargados). */
@@ -829,6 +833,8 @@ export interface EventoFormProps {
   registro_permitido: RegistroPermitido
   /** Conceptos agregados y planes de cuotas (ver EventoPublico.conceptos). */
   conceptos: ConceptoPublico[]
+  /** Mail de contacto del evento: los "consultá con la organización" dicen adónde. */
+  email_contacto: string | null
   /** Sólo los flags de visibilidad/obligatoriedad que el form consulta. */
   config: Pick<
     EventoWebConfig,
@@ -874,6 +880,7 @@ export function proyectarEventoFormProps(evento: EventoPublico): EventoFormProps
     precio_a_definir: evento.precio_a_definir,
     registro_permitido: evento.registro_permitido,
     conceptos: evento.conceptos,
+    email_contacto: evento.email_contacto,
     config: {
       mostrar_apellido: evento.config.mostrar_apellido,
       apellido_obligatorio: evento.config.apellido_obligatorio,

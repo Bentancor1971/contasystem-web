@@ -379,6 +379,13 @@ export function EventoForm({
   const [enviandoCopia, setEnviandoCopia] = useState(false)
   const [copiaEnviada, setCopiaEnviada] = useState(false)
 
+  // "Con la organización", con su mail si el evento lo tiene (prolijidad, tanda 4).
+  const contacto = evento.email_contacto
+  const conLaOrganizacion = (
+    <>con la organización{contacto ? <> (<a className="underline" href={`mailto:${contacto}`}>{contacto}</a>)</> : null}</>
+  )
+  const conLaOrganizacionTexto = `con la organización${contacto ? ` (${contacto})` : ''}`
+
   const tipo: TipoParticipante = resuelto?.tipo_participante ?? 'no_socio'
   const conCosto = evento.tipo === 'con_costo'
 
@@ -714,7 +721,7 @@ export function EventoForm({
           ) : registroSinCosto ? (
             <>Te inscribiste a <strong>{evento.nombre}</strong>. Tu registro quedó confirmado; te esperamos.</>
           ) : (
-            <>Reservaste tu cupo para <strong>{evento.nombre}</strong>. Coordiná el pago con la organización para confirmar la inscripción.</>
+            <>Reservaste tu cupo para <strong>{evento.nombre}</strong>. Coordiná el pago {conLaOrganizacion} para confirmar la inscripción.</>
           )}
         </p>
 
@@ -1004,7 +1011,7 @@ export function EventoForm({
             </div>
           ) : (
             <p className="mt-6 text-sm text-ink-2">
-              Coordiná el pago con la organización para confirmar tu inscripción.
+              Coordiná el pago {conLaOrganizacion} para confirmar tu inscripción.
             </p>
           )
         )}
@@ -1021,7 +1028,7 @@ export function EventoForm({
           {!yaInscripto.mail_mask ? (
             <p className="text-sm text-ink-3">
               No tenemos un correo registrado en tu inscripción, así que no podemos enviarte una
-              copia. Consultá con la organización.
+              copia. Consultá {conLaOrganizacion}.
             </p>
           ) : copiaEnviada ? (
             <p className="flex items-start gap-2 rounded-lg border border-status-ok bg-status-ok-bg px-4 py-3 text-sm text-status-ok">
@@ -1138,7 +1145,7 @@ export function EventoForm({
       // Política de admisión del evento. El veredicto lo calcula el server; acá
       // sólo se explica, para no hacerle completar todo y chocar al enviar.
       if (!data.puede_inscribirse) {
-        setRechazo(motivoNoPuedeInscribirse(evento.registro_permitido))
+        setRechazo(motivoNoPuedeInscribirse(evento.registro_permitido, evento.email_contacto))
         return
       }
       // Cada verificación arranca de cero: lo que haya en los campos es de la
@@ -1353,7 +1360,7 @@ export function EventoForm({
     return (
       <div className="card p-8 text-center rise">
         <p className="font-display text-2xl font-medium mb-2">Inscripción no disponible</p>
-        <p className="text-ink-2">La inscripción online de este evento no está habilitada. Consultá con la organización.</p>
+        <p className="text-ink-2">La inscripción online de este evento no está habilitada. Consultá {conLaOrganizacion}.</p>
       </div>
     )
   }
@@ -1395,7 +1402,7 @@ export function EventoForm({
             () => setModalidadElegida('preinscripcion'),
             <CalendarClock size={22} className="mt-0.5 shrink-0" />,
             'Preinscripción (pago después)',
-            'Reservás tu cupo ahora y coordinás el pago con la organización más adelante.',
+            `Reservás tu cupo ahora y coordinás el pago ${conLaOrganizacionTexto} más adelante.`,
           )}
         {/* No inscribe: declara la transferencia de una preinscripción ya hecha. */}
         {registrarPagoDisponible &&
@@ -1565,7 +1572,7 @@ export function EventoForm({
                         </>
                       )}
                       {socioConDeuda &&
-                        'Si sos socio y tenés cuotas pendientes, consultá con la organización.'}
+                        `Si sos socio y tenés cuotas pendientes, consultá ${conLaOrganizacionTexto}.`}
                     </span>
                   </p>
                 )}
@@ -2070,7 +2077,7 @@ export function EventoForm({
                   <span className="font-medium">Este evento incluye un sorteo</span>
                   <span className="block text-sm mt-0.5">
                     La participación está reservada a los socios al día. Si tenés cuotas
-                    pendientes, consultá con la organización.
+                    pendientes, consultá {conLaOrganizacion}.
                   </span>
                   {sorteo.descripcion && (
                     <span className="block text-sm mt-0.5">{sorteo.descripcion}</span>
