@@ -275,6 +275,9 @@ export function renderReciboEventoEmail(
   // dos bloques de pago y el botón de "registrar mi pago".
   const confirmada = d.confirmada === true
   const entrada = d.entrada ?? null
+  // El importe de la inscripción va en su propia fila, como los demás
+  // conceptos: el total de arriba tiene que poder rearmarse sumando las filas.
+  const conImporteInscripcion = !registroSinCosto && !aDefinir && Number(d.importe) > 0
 
   const contenido = `
           <!-- Saludo -->
@@ -343,7 +346,7 @@ export function renderReciboEventoEmail(
             <td style="padding:20px 32px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:${C.primary};border-radius:8px;">
                 <tr><td style="padding:24px;text-align:center;">
-                  <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.8);text-transform:uppercase;letter-spacing:1px;">Importe Inscripción</p>
+                  <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.8);text-transform:uppercase;letter-spacing:1px;">Importe total</p>
                   <p style="margin:8px 0 0;font-size:32px;font-weight:bold;color:${C.white};">${formatImporte(d.total, M)}</p>
                 </td></tr>
               </table>
@@ -374,6 +377,7 @@ export function renderReciboEventoEmail(
                 <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Participante</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.socioNombre)}</td></tr>
                 ${b.mostrar_documento ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Documento</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.socioDocumento)}</td></tr>` : ''}
                 ${d.categoriaNombre ? `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Categoría</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.categoriaNombre)} · ${d.tipoParticipante === 'socio' ? 'Socio' : 'No socio'}</td></tr>` : ''}
+                ${conImporteInscripcion ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Inscripción</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${formatImporte(d.importe, M)}</td></tr>` : ''}
                 ${d.llevaTransporte || d.transporteImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Transporte</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}</td></tr>` : ''}
                 ${d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Alimentación</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${d.alimentacionTipo ? esc(d.alimentacionTipo) : 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}</td></tr>` : ''}
                 ${(d.otrosConceptos || []).map(o => `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">${esc(o.nombre)}</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${o.cantidad > 1 ? `${o.cantidad} · ` : ''}${o.opcion ? `${esc(o.opcion)} · ` : ''}${aDefinir ? 'Sí' : o.importe > 0 ? formatImporte(o.importe, M) : 'sin costo'}${o.cuotas && o.cuotas > 0 ? ` · en ${o.cuotas} cuota${o.cuotas === 1 ? '' : 's'}` : ''}</td></tr>`).join('')}
@@ -464,6 +468,10 @@ export function renderReciboEventoEmail(
       : `${saludoPreinscripcion.replace(/:$/, '')}${d.urlPago ? `:\n${d.urlPago}` : ''}`,
     fecha ? `${fechaEtiqueta}: ${fecha}` : '',
     d.categoriaNombre ? `Categoría: ${d.categoriaNombre} (${d.tipoParticipante === 'socio' ? 'Socio' : 'No socio'})` : '',
+    conImporteInscripcion ? `Inscripción: ${formatImporte(d.importe, M)}` : '',
+    d.llevaTransporte || d.transporteImporte > 0 ? `Transporte: ${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}` : '',
+    d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `Alimentación: ${d.alimentacionTipo || 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}` : '',
+    ...(d.otrosConceptos || []).map(o => `${o.nombre}: ${o.cantidad > 1 ? `${o.cantidad} · ` : ''}${o.opcion ? `${o.opcion} · ` : ''}${aDefinir ? 'Sí' : o.importe > 0 ? formatImporte(o.importe, M) : 'sin costo'}${o.cuotas && o.cuotas > 0 ? ` · en ${o.cuotas} cuota${o.cuotas === 1 ? '' : 's'}` : ''}`),
     `Modalidad: ${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : 'Preinscripción (pago después)'}`,
     confirmada ? 'Estado: Confirmada' : '',
     registroSinCosto || confirmada ? (d.numero ? `N.º de inscripción: ${d.numero}` : '') : '',
