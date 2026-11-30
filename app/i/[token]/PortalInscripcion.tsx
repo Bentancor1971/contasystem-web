@@ -11,7 +11,7 @@ import { useRef, useState } from 'react'
 import { Loader2, Lock, Upload } from 'lucide-react'
 import { generarCronograma, hoyUruguay } from '@/lib/eventos-conceptos'
 import {
-  MAX_COMPROBANTE_BYTES, MEDIOS_PAGO, MIMES_COMPROBANTE, mensajeErrorPortal,
+  FORMA_PAGO, MAX_COMPROBANTE_BYTES, MEDIOS_PAGO, MIMES_COMPROBANTE, mensajeErrorPortal,
   type CuentaValidada, type ErrorPortal,
 } from '@/lib/portal-inscripcion-types'
 import { VisualConcepto } from '@/app/e/[slug]/TiendaConceptos'
@@ -55,6 +55,7 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
 
   // Pago
   const [marcadas, setMarcadas] = useState<string[]>([])
+  const [formaSel, setFormaSel] = useState<Record<string, number>>({})
   const [importe, setImporte] = useState('')
   const [fechaPago, setFechaPago] = useState(hoyUruguay())
   const [medio, setMedio] = useState<string>('transferencia')
@@ -180,6 +181,25 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
   }
 
   const ofrecible = ofrecibles.find((o) => o.concepto.id === agregarId)
+
+  // Etapa T8-b: pedir cambiar la forma de pago (lo confirma la organización).
+  const formasPago = cuenta.forma_pago ?? []
+  const pedidoFormaPendiente = agregados.some((a) => a.estado === 'pendiente' && a.concepto_id.startsWith(FORMA_PAGO))
+  async function pedirFormaPago(fila: { concepto_id: string | null; actual: number }) {
+    const clave = fila.concepto_id ?? ''
+    const n = formaSel[clave] ?? fila.actual
+    if (enVuelo.current || !factor || n === fila.actual) return
+    enVuelo.current = true; setOcupado(true); setAviso(null)
+    try {
+      const r = await pedir<{ ok: true }>(`${base}/forma-pago`, { factor, concepto_id: fila.concepto_id, cuotas: n })
+      if (!r.ok) { mostrarError(r.err); return }
+      await cargar(factor)
+      setAviso({ titulo: 'Pedido enviado', detalle: 'La organización lo confirma y vas a ver tus cuotas nuevas acá.', tono: 'ok' })
+    } finally {
+      enVuelo.current = false; setOcupado(false)
+    }
+  }
+
   async function enviarAgregado(e: React.FormEvent) {
     e.preventDefault()
     if (enVuelo.current || !factor || !ofrecible) return
@@ -263,7 +283,7 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
           {agregados.map((a) => (
             <div key={a.id} className="text-sm">
               <div className="flex justify-between"><span>{a.nombre}{a.cantidad > 1 ? ` × ${a.cantidad}` : ''}{a.cuotas ? ` · en ${a.cuotas} cuotas` : ''}</span>
-                <span className="font-mono">{fmt(a.importe)} <span className={`ml-2 ${a.estado === 'rechazado' ? 'text-status-no' : a.estado === 'aplicado' ? 'text-status-ok' : 'text-amber-deep'}`}>{a.estado === 'pendiente' ? 'Por confirmar' : ESTADO_DECL[a.estado]}</span></span></div>
+                <span className="font-mono">{a.concepto_id.startsWith(FORMA_PAGO) ? '' : fmt(a.importe)} <span className={`ml-2 ${a.estado === 'rechazado' ? 'text-status-no' : a.estado === 'aplicado' ? 'text-status-ok' : 'text-amber-deep'}`}>{a.estado === 'pendiente' ? 'Por confirmar' : ESTADO_DECL[a.estado]}</span></span></div>
               {a.estado === 'rechazado' && a.motivo_rechazo && <p className="text-status-no text-[13px] mt-0.5">Motivo: {a.motivo_rechazo}</p>}
             </div>
           ))}
@@ -323,6 +343,36 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
             Enviar el pago
           </button>
         </form>
+      )}
+
+      {/* Cambiar la forma de pago (T8-b): queda como pedido para la organización. */}
+      {formasPago.length > 0 && (
+        <section className="card p-6 space-y-3">
+          <p className="label-mono">Forma de pago</p>
+          {pedidoFormaPendiente ? (
+            <p className="text-sm text-ink-2">Ya pediste un cambio de forma de pago: la organización lo está revisando.</p>
+          ) : formasPago.map((f) => {
+            const clave = f.concepto_id ?? ''
+            const n = formaSel[clave] ?? f.actual
+            return (
+              <div key={clave || 'total'} className="flex flex-wrap items-end gap-3">
+                <div className="flex-1 min-w-[10rem]">
+                  <label className="label-mono block mb-1" htmlFor={`fp-${clave}`}>{f.nombre}</label>
+                  <select id={`fp-${clave}`} className="field" value={n} onChange={(e) => setFormaSel({ ...formaSel, [clave]: Number(e.target.value) })}>
+                    <option value={0}>Contado{f.actual === 0 ? ' (actual)' : ''}</option>
+                    {Array.from({ length: Math.max(f.cuotas_max, f.actual) }, (_, i) => (
+                      <option key={i + 1} value={i + 1} disabled={i + 1 > f.cuotas_max}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`}{f.actual === i + 1 ? ' (actual)' : ''}</option>
+                    ))}
+                  </select>
+                </div>
+                <button type="button" className="btn-secondary" disabled={ocupado || n === f.actual} onClick={() => void pedirFormaPago(f)}>
+                  Pedir el cambio
+                </button>
+              </div>
+            )
+          })}
+          <p className="text-[12px] text-ink-3">En cuotas vale el precio en cuotas; a contado, el de contado. Las cuotas se arman con los vencimientos que quedan.</p>
+        </section>
       )}
 
       {/* Sumar un concepto */}

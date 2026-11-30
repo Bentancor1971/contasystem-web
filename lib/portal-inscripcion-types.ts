@@ -43,8 +43,17 @@ export interface CuentaInscripcion {
    * Falta en cuentas subidas antes de este cambio = modo por concepto.
    */
   cuotas_total?: boolean
+  /**
+   * Etapa T8-b (lo manda el desktop): lo que se puede pedir cambiar de forma
+   * de pago. concepto_id null = toda la inscripción (cuotas sobre el total).
+   * cuotas_max 0 = ya vencieron todas: sólo contado.
+   */
+  forma_pago?: { concepto_id: string | null; nombre: string; actual: number; cuotas_max: number }[]
   actualizado_at: string
 }
+
+/** Concepto especial con el que viaja un pedido de cambio de forma de pago (84_, agregados). */
+export const FORMA_PAGO = '__forma_pago__'
 export interface DeclaracionPortal {
   id: string; fecha: string; importe: number; moneda_codigo: string; medio: string; referencia: string | null
   cuotas: string[]; estado: 'pendiente' | 'importado' | 'validado' | 'rechazado'; motivo_rechazo: string | null
@@ -84,6 +93,8 @@ export function mensajeErrorPortal(e: ErrorPortal): { titulo: string; detalle: s
     case 'importe_invalido': return { titulo: 'Revisá el importe', detalle: 'Tiene que ser mayor que cero.', terminal: false }
     case 'sin_precio': return { titulo: 'No disponible', detalle: 'Ese concepto no tiene precio para vos en esta moneda.', terminal: false }
     case 'sin_lugares': return { titulo: 'Sin lugares', detalle: 'Ese concepto ya no tiene lugares disponibles.', terminal: false }
+    case 'sin_forma_pago': return { titulo: 'No disponible', detalle: 'La forma de pago de eso no se puede cambiar desde acá.', terminal: false }
+    case 'sin_cambio': return { titulo: 'Ya está así', detalle: 'Elegiste la misma forma de pago que tenés.', terminal: false }
     default: return { titulo: 'Algo salió mal', detalle: 'Volvé a probar en unos segundos.', terminal: false }
   }
 }
