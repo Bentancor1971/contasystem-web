@@ -1,54 +1,62 @@
 /**
  * Lista de costos de la portada del evento: cuánto sale cada concepto antes de
- * empezar el formulario. Una fila por concepto (la inscripción, una por
- * categoría), columnas Socio y No socio, y las monedas del evento una debajo de
- * la otra en la misma celda. Debajo, qué se puede pagar en cuotas.
+ * empezar el formulario, agrupado en Inscripción (una fila por categoría),
+ * Servicios (locomoción y alimentación) y Opcionales (los agregados), con
+ * columnas Socio y No socio. Cada concepto lleva su visual, su descripción, su
+ * barra de cupo y, si se puede, en cuántas cuotas. Con más de una moneda, la
+ * tabla muestra una por vez (ver CostosTabla).
  *
  * Sólo lee lo que la página ya trae (categorías, extras y conceptos); no
  * calcula nada que el formulario no calcule igual: el precio exacto de cada
  * persona sigue saliendo del formulario, con su categoría y su condición.
  */
-import {
-  precioExtra,
-  simboloDe,
-  type EventoPublico,
-  type MonedaEvento,
-} from '@/lib/eventos-types'
+import { precioExtra, type EventoPublico } from '@/lib/eventos-types'
 import { precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
-import { BarraCupo, type NivelOcupacion } from './BarraCupo'
+import type { NivelOcupacion } from './BarraCupo'
+import { CostosTabla } from './CostosTabla'
 
 type Tipo = 'socio' | 'no_socio'
 
-/** Un importe por moneda; null = sin precio cargado en esa moneda. */
-type Celda = { texto: string } | { importes: { codigo: string; importe: number }[] } | null
+/** Un importe por moneda (código → importe); null = sin precio cargado. */
+export type Celda = { texto: string } | { importes: Record<string, number> } | null
 
 export interface FilaCosto {
-  concepto: string
+  id: string
+  nombre: string
+  descripcion: string | null
+  visual: Pick<ConceptoPublico, 'visual_tipo' | 'icono' | 'imagen_url' | 'nombre'> | null
   socio: Celda
   no_socio: Celda
-  /** Barra de cupo del concepto (null = sin cupo o sin barra). */
+  /** "hasta 2 cuotas" — sólo en la fila; la inscripción lo lleva en su grupo. */
+  cuotas: string | null
   nivel: NivelOcupacion | null
   completo: boolean
 }
 
-export interface CostosEventoDatos {
+export interface GrupoCostos {
+  titulo: string
+  /** "hasta 3 cuotas (+5 %)": vale para todas las filas del grupo. */
+  nota: string | null
   filas: FilaCosto[]
-  /** Hay columna "No socio" (un evento sólo para socios al día no la muestra). */
-  conNoSocio: boolean
-  /** "Inscripción: hasta 3 cuotas (+5 %)". */
-  cuotas: string[]
 }
 
-const NF = new Intl.NumberFormat('es-UY', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-const fmt = (n: number, codigo: string, monedas: MonedaEvento[]) => `${simboloDe(monedas, codigo)} ${NF.format(n)}`
+export interface CostosEventoDatos {
+  grupos: GrupoCostos[]
+  /** Hay columna "No socio" (un evento sólo para socios al día no la muestra). */
+  conNoSocio: boolean
+  /** Aclaración de quién paga la tarifa de socio. */
+  notaSocio: string | null
+}
 
-function celda(monedas: MonedaEvento[], precio: (moneda: string) => number | null): Celda {
-  const importes = monedas.flatMap((m) => {
-    const p = precio(m.codigo)
-    return p == null ? [] : [{ codigo: m.codigo, importe: p }]
-  })
-  if (!importes.length) return null
-  if (importes.every((x) => x.importe === 0)) return { texto: 'sin costo' }
+function celda(monedas: string[], precio: (moneda: string) => number | null): Celda {
+  const importes: Record<string, number> = {}
+  for (const m of monedas) {
+    const p = precio(m)
+    if (p != null) importes[m] = p
+  }
+  const valores = Object.values(importes)
+  if (!valores.length) return null
+  if (valores.every((x) => x === 0)) return { texto: 'Sin costo' }
   return { importes }
 }
 
@@ -67,112 +75,107 @@ function recargo(c: ConceptoPublico, monedaBase: string): string {
   return pct > 0 ? ` (+${pct} %)` : ''
 }
 
+function textoCuotas(c: ConceptoPublico | undefined, monedaBase: string): string | null {
+  if (!c?.permite_financiado || !c.plan || c.plan.cuotas_max < 2) return null
+  return `hasta ${c.plan.cuotas_max} cuotas${recargo(c, monedaBase)}`
+}
+
 /**
- * Lo que va en la tabla. null = no hay nada que mostrar (sin costo, precio a
+ * Lo que va en la lista. null = no hay nada que mostrar (sin costo, precio a
  * definir, sólo sorteo, o la organización ocultó el total).
  */
 export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
   if (evento.tipo !== 'con_costo' || evento.precio_a_definir || evento.solo_sorteo) return null
   if (!evento.config.mostrar_total) return null
-  const monedas = evento.monedas
+  const monedas = evento.monedas.map((m) => m.codigo)
   const conNoSocio = evento.registro_permitido !== 'socios_al_dia'
   const tipos: Tipo[] = conNoSocio ? ['socio', 'no_socio'] : ['socio']
   const porClave = (clave: string) => evento.conceptos.find((c) => c.clave === clave)
-  const filas: FilaCosto[] = []
-  const fila = (concepto: string, precio: (tipo: Tipo, moneda: string) => number | null,
-    cupo: { nivel: NivelOcupacion | null; completo: boolean } = { nivel: null, completo: false }) => {
-    const f: FilaCosto = { concepto, socio: null, no_socio: null, ...cupo }
+  const nueva = (
+    base: Omit<FilaCosto, 'socio' | 'no_socio'>,
+    precio: (tipo: Tipo, moneda: string) => number | null,
+  ): FilaCosto | null => {
+    const f: FilaCosto = { ...base, socio: null, no_socio: null }
     for (const t of tipos) f[t] = celda(monedas, (m) => precio(t, m))
-    if (f.socio || f.no_socio) filas.push(f)
+    return f.socio || f.no_socio ? f : null
   }
+  const sinCupo = { nivel: null, completo: false }
 
-  // La inscripción, una fila por categoría (una sola si hay una). Su cupo es el
-  // del evento, que ya tiene su barra arriba.
+  // Inscripción: una fila por categoría. Su cupo es el del evento, que ya
+  // tiene su barra arriba.
   const cg = porClave('costo_general')
-  const nombreCg = cg?.etiqueta || 'Inscripción'
+  const inscripcion: FilaCosto[] = []
+  // De la más barata a la más cara (precio de socio en la moneda base).
+  const precioBase = (id: string) => {
+    const c = evento.categorias.find((x) => x.categoria_id === id && x.moneda_codigo === evento.moneda_codigo)
+    return c?.precio_socio ?? c?.precio_no_socio ?? Number.MAX_VALUE
+  }
   const categorias = [...new Map(evento.categorias.map((c) => [c.categoria_id, c.nombre])).entries()]
+    .sort(([a, na], [b, nb]) => precioBase(a) - precioBase(b) || na.localeCompare(nb))
   for (const [id, nombre] of categorias) {
-    fila(categorias.length > 1 ? `${nombreCg} · ${nombre}` : nombreCg, (t, m) => {
-      const c = evento.categorias.find((x) => x.categoria_id === id && x.moneda_codigo === m)
-      return c ? (t === 'socio' ? c.precio_socio : c.precio_no_socio) : null
-    })
+    const f = nueva(
+      { id: `cat-${id}`, nombre: categorias.length > 1 ? nombre : (cg?.etiqueta || 'Inscripción'), descripcion: null, visual: null, cuotas: null, ...sinCupo },
+      (t, m) => {
+        const c = evento.categorias.find((x) => x.categoria_id === id && x.moneda_codigo === m)
+        return c ? (t === 'socio' ? c.precio_socio : c.precio_no_socio) : null
+      },
+    )
+    if (f) inscripcion.push(f)
   }
 
   // Locomoción y alimentación: los precios salen de sus tablas de siempre.
+  const servicios: FilaCosto[] = []
   for (const clave of ['transporte', 'alimentacion'] as const) {
     const servicio = clave === 'transporte' ? evento.transporte : evento.alimentacion
     const visible = clave === 'transporte' ? evento.config.mostrar_transporte : evento.config.mostrar_alimentacion
     if (!servicio.disponible || !visible) continue
-    const nombre = porClave(clave)?.nombre || (clave === 'transporte' ? 'Transporte' : 'Alimentación')
-    fila(nombre, (t, m) => (servicio.con_costo ? precioExtra(evento.extras_precio, clave, t, m) : 0),
-      clave === 'transporte' ? { nivel: evento.transporte.ocupacion_nivel, completo: evento.transporte.completo } : undefined)
+    const c = porClave(clave)
+    const f = nueva(
+      {
+        id: clave,
+        nombre: c?.nombre || (clave === 'transporte' ? 'Transporte' : 'Alimentación'),
+        descripcion: servicio.descripcion,
+        visual: c ?? null,
+        cuotas: textoCuotas(c, evento.moneda_codigo),
+        ...(clave === 'transporte' ? { nivel: evento.transporte.ocupacion_nivel, completo: evento.transporte.completo } : sinCupo),
+      },
+      (t, m) => (servicio.con_costo ? precioExtra(evento.extras_precio, clave, t, m) : 0),
+    )
+    if (f) servicios.push(f)
   }
 
-  // Los agregados: el precio general del concepto (el de una categoría, si
-  // sólo hay de ésas, lo resuelve el formulario).
+  // Opcionales: el precio general del concepto (el de una categoría, si sólo
+  // hay de ésas, lo resuelve el formulario).
+  const opcionales: FilaCosto[] = []
   for (const c of evento.conceptos.filter((x) => !x.clave)) {
-    const general = (t: Tipo, m: string) => precioConcepto(c, null, t, m)
-    const soloPorCategoria = c.con_costo && !c.precios.some((p) => !p.categoria_id) && c.precios.length > 0
-    const cupo = { nivel: c.ocupacion_nivel, completo: c.completo }
-    if (soloPorCategoria) filas.push({ concepto: c.nombre, socio: { texto: 'según categoría' }, no_socio: conNoSocio ? { texto: 'según categoría' } : null, ...cupo })
-    else fila(c.nombre, general, cupo)
+    const base = {
+      id: c.id, nombre: c.nombre, descripcion: c.descripcion, visual: c,
+      cuotas: textoCuotas(c, evento.moneda_codigo), nivel: c.ocupacion_nivel, completo: c.completo,
+    }
+    const soloPorCategoria = c.con_costo && c.precios.length > 0 && !c.precios.some((p) => !p.categoria_id)
+    if (soloPorCategoria) {
+      opcionales.push({ ...base, socio: { texto: 'Según categoría' }, no_socio: conNoSocio ? { texto: 'Según categoría' } : null })
+    } else {
+      const f = nueva(base, (t, m) => precioConcepto(c, null, t, m))
+      if (f) opcionales.push(f)
+    }
   }
 
-  const cuotas = evento.conceptos
-    .filter((c) => c.permite_financiado && c.plan && c.plan.cuotas_max > 1)
-    .map((c) => `${c.clave === 'costo_general' ? nombreCg : c.nombre}: hasta ${c.plan!.cuotas_max} cuotas${recargo(c, evento.moneda_codigo)}`)
+  const grupos: GrupoCostos[] = [
+    { titulo: cg?.etiqueta || 'Inscripción', nota: textoCuotas(cg, evento.moneda_codigo), filas: inscripcion },
+    { titulo: 'Servicios', nota: null, filas: servicios },
+    { titulo: 'Opcionales', nota: 'se suman en el formulario', filas: opcionales },
+  ].filter((g) => g.filas.length > 0)
+  if (!grupos.length) return null
 
-  return filas.length ? { filas, conNoSocio, cuotas } : null
-}
-
-function Valor({ c, monedas }: { c: Celda; monedas: MonedaEvento[] }) {
-  if (!c) return <span className="text-ink-3">—</span>
-  if ('texto' in c) return <span className="text-ink-3">{c.texto}</span>
-  return (
-    <>
-      {c.importes.map((x) => (
-        <div key={x.codigo} className="whitespace-nowrap">{fmt(x.importe, x.codigo, monedas)}</div>
-      ))}
-    </>
-  )
+  const notaSocio = !conNoSocio ? null
+    : evento.modo_tolerancia === 'sin_restriccion' ? 'Tarifa de socio: para quienes son socios de la institución.'
+    : 'Tarifa de socio: para socios con la cuota al día. El formulario te dice cuál te corresponde al ingresar tu cédula.'
+  return { grupos, conNoSocio, notaSocio }
 }
 
 export function CostosEvento({ evento }: { evento: EventoPublico }) {
   const datos = armarCostos(evento)
   if (!datos) return null
-  return (
-    <section className="mt-6" aria-label="Costos">
-      <p className="label-mono mb-2">Costos</p>
-      <div className="rounded-lg border border-line overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-paper-2 text-ink-2">
-            <tr>
-              <th className="text-left font-medium px-3 py-2">Concepto</th>
-              <th className="text-right font-medium px-3 py-2">Socio</th>
-              {datos.conNoSocio && <th className="text-right font-medium px-3 py-2">No socio</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {datos.filas.map((f) => (
-              <tr key={f.concepto} className="border-t border-line align-top">
-                <td className="px-3 py-2 text-ink-2">
-                  {f.concepto}
-                  <BarraCupo nivel={f.nivel} completo={f.completo} className="mt-1.5" />
-                </td>
-                <td className="px-3 py-2 text-right font-mono"><Valor c={f.socio} monedas={evento.monedas} /></td>
-                {datos.conNoSocio && (
-                  <td className="px-3 py-2 text-right font-mono"><Valor c={f.no_socio} monedas={evento.monedas} /></td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {datos.cuotas.length > 0 && (
-        <p className="mt-2 text-xs text-ink-3 leading-relaxed">
-          En cuotas: {datos.cuotas.join(' · ')}. El importe exacto lo ves en el formulario al elegir la forma de pago.
-        </p>
-      )}
-    </section>
-  )
+  return <CostosTabla datos={datos} monedas={evento.monedas} />
 }
