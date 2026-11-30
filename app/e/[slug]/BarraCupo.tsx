@@ -20,7 +20,7 @@ export function BarraCupo({ nivel, completo = false, className = '' }: {
   if (completo) {
     return (
       <span className={`block font-mono text-[10.5px] uppercase tracking-[0.08em] font-medium text-status-no ${className}`}>
-        Sin lugares
+        Completo
       </span>
     )
   }

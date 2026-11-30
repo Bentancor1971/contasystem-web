@@ -48,6 +48,11 @@ export interface ConceptoEvento {
   etiqueta: string | null
   imagen_url: string | null
   cupo: number | null
+  /**
+   * Marcado completo a mano en el escritorio: se cierra en la web aunque
+   * queden lugares (el escritorio lo sigue ofreciendo).
+   */
+  completo_manual: boolean
   usados_desktop: number
   admite_cantidad: boolean
   cantidad_max: number | null
@@ -82,9 +87,9 @@ export function conceptosPublicos(conceptos: ConceptoEvento[], uso: UsoConceptos
   return conceptos.filter(c => c.activo).map(c => {
     const u = uso.get(c.id)
     const usados = c.usados_desktop + (c.admite_cantidad ? (u?.unidades ?? 0) : (u?.personas ?? 0))
-    const completo = c.cupo != null && usados >= c.cupo
+    const completo = c.completo_manual || (c.cupo != null && usados >= c.cupo)
     const ultimos = c.cupo != null && c.cupo > 0 && !completo && usados / c.cupo >= 0.9
-    const pct = c.cupo != null && c.cupo > 0 ? usados / c.cupo : null
+    const pct = !completo && c.cupo != null && c.cupo > 0 ? usados / c.cupo : null
     const ocupacion_nivel = pct == null ? null : pct < 0.7 ? 'baja' as const : pct < 0.9 ? 'media' as const : 'alta' as const
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { usados_desktop, cupo, ...resto } = c
@@ -127,6 +132,7 @@ export function normalizarConceptos(raw: unknown): ConceptoEvento[] {
       etiqueta: typeof r.etiqueta === 'string' && r.etiqueta.trim() ? r.etiqueta.trim() : null,
       imagen_url: typeof r.imagen_url === 'string' && /^https?:\/\//.test(r.imagen_url) ? r.imagen_url : null,
       cupo: num(r.cupo),
+      completo_manual: r.completo === true,
       usados_desktop: Number(r.usados_desktop) || 0,
       admite_cantidad: r.admite_cantidad === true,
       cantidad_max: num(r.cantidad_max),

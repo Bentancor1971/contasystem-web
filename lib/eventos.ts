@@ -511,8 +511,12 @@ async function loadEventoPublicoImpl(
     : new Map() as UsoConceptos
 
   const cupoCompleto = ev.cupo_maximo != null && inscriptos >= ev.cupo_maximo
-  const transporteCompleto =
-    transporteConCupo && transporteInscriptos >= (ev.transporte_cupo_maximo as number)
+  // Locomoción y alimentación también se cierran a mano desde el escritorio
+  // ("Completo" del concepto), aunque queden lugares o no tengan cupo.
+  const cerradoAMano = (clave: 'transporte' | 'alimentacion') =>
+    conceptos.some(c => c.clave === clave && c.completo_manual)
+  const transporteCompleto = cerradoAMano('transporte') ||
+    (transporteConCupo && transporteInscriptos >= (ev.transporte_cupo_maximo as number))
 
   // Sorteo: el rango se consume de corrido (los números se queman), así que lo
   // asignado se deduce del máximo, no de un conteo de filas.
@@ -621,6 +625,7 @@ async function loadEventoPublicoImpl(
       con_costo: !!ev.alimentacion_con_costo,
       descripcion: ev.alimentacion_descripcion,
       opciones: opcionesConSinRestriccion(parseOpcionesAlimentacion(ev.alimentacion_opciones)),
+      completo: cerradoAMano('alimentacion'),
     },
     sorteo: {
       disponible: !!ev.sorteo_disponible,

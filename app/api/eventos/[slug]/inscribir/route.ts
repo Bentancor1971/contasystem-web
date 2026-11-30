@@ -347,7 +347,14 @@ export async function POST(
     // El costo (si aplica) es diferenciado socio/no_socio.
     let llevaTransporte = false
     let transporteImporte = 0
+    // "Completo" a mano en el escritorio (locomoción, alimentación o un agregado):
+    // la web no lo deja tomar aunque queden lugares.
+    const cerradoAMano = (clave: string) =>
+      normalizarConceptos(evento.conceptos).some((c) => c.clave === clave && c.completo_manual)
     if (evento.transporte_disponible && cfg.mostrar_transporte && body.lleva_transporte === true) {
+      if (cerradoAMano('transporte')) {
+        return NextResponse.json({ error: 'Se completó el cupo de transporte. Sacalo y volvé a enviar.' }, { status: 409 })
+      }
       // Cupo de transporte: si tiene tope y ya se llenó, se rechaza (la persona
       // puede reintentar sin transporte). Mismo criterio que el cupo del evento:
       // chequeo temprano, no atómico — el cierre real lo hace la RPC/recuento.
@@ -376,6 +383,9 @@ export async function POST(
     let alimentacionImporte = 0
     let alimentacionTipo: string | null = null
     if (evento.alimentacion_disponible && cfg.mostrar_alimentacion && body.lleva_alimentacion === true) {
+      if (cerradoAMano('alimentacion')) {
+        return NextResponse.json({ error: 'Se completaron los lugares de alimentación. Sacala y volvé a enviar.' }, { status: 409 })
+      }
       llevaAlimentacion = true
       const opciones = parseOpcionesAlimentacion(evento.alimentacion_opciones)
       const tipoElegido = str(body.alimentacion_tipo)
@@ -441,6 +451,9 @@ export async function POST(
       const c = conceptos.find((x) => x.id === id && !x.clave && x.activo)
       if (!c) {
         return NextResponse.json({ error: 'Uno de los conceptos elegidos ya no se ofrece. Recargá la página.' }, { status: 400 })
+      }
+      if (c.completo_manual) {
+        return NextResponse.json({ error: `Se completaron los lugares de "${c.nombre}". Sacalo y volvé a enviar.` }, { status: 409 })
       }
       const cantidad = c.admite_cantidad ? Math.max(1, Math.floor(Number(it?.cantidad) || 1)) : 1
       if (c.cantidad_max != null && cantidad > c.cantidad_max) {

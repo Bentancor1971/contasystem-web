@@ -102,7 +102,7 @@ export function TiendaConceptos({ conceptos, seleccion, onChange, precio, fmt, a
                   </span>
                   {c.descripcion && <span className="block text-sm text-ink-2 mt-0.5">{c.descripcion}</span>}
                   <span className="block text-sm font-mono text-ink-2 mt-0.5">
-                    {c.completo ? <span className="text-status-no">Sin lugares</span>
+                    {c.completo ? <span className="text-status-no">Completo · no se puede sumar</span>
                       : sinPrecio ? 'No disponible en esta moneda'
                       : !c.con_costo || p === 0 ? 'Sin costo'
                       : aDefinir ? 'Costo a informar'

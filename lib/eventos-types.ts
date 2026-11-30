@@ -386,6 +386,8 @@ export interface AlimentacionPublica {
    * Vacío = el evento no cargó opciones: sólo checkbox, sin desplegable.
    */
   opciones: string[]
+  /** Cerrada a mano en el escritorio ("Completo"): la web no deja reservarla. */
+  completo: boolean
 }
 
 /**

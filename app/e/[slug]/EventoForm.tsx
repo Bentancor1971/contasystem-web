@@ -546,7 +546,7 @@ export function EventoForm({
     ? (precioExtra(evento.extras_precio, 'alimentacion', tipo, moneda) ?? 0)
     : 0
   const alimentacionImporte =
-    alimentacionVisible && llevaAlimentacion ? precioAlimentacion : 0
+    alimentacionVisible && llevaAlimentacion && !alim.completo ? precioAlimentacion : 0
   // Sorteo: opt-in. `mostrar_sorteo` sólo oculta; habilitarlo es del desktop.
   // La elegibilidad usa el MISMO predicado que /inscribir, que la re-aplica
   // server-side. Sale de `tipo`, que ya trae aplicada la tolerancia de cuotas.
@@ -656,7 +656,9 @@ export function EventoForm({
   const itemsElegidos = Object.entries(agregados).flatMap(([id, sel]) => {
     const c = agregadosOfrecidos.find((x) => x.id === id)
     const unit = c ? precioAgregado(c) : null
-    if (!c || unit == null) return []
+    // Completo (por cupo o a mano en el escritorio): no entra ni al total ni a
+    // la forma de pago, aunque haya quedado elegido de antes.
+    if (!c || unit == null || c.completo) return []
     const contado = Math.round(unit * sel.cantidad * 100) / 100
     const enCuotas = Math.round((precioAgregado(c, true) ?? unit) * sel.cantidad * 100) / 100
     if (puedeCuotas(c) && contado > 0) lineasCuotas.push({ concepto: c, contado, enCuotas })
@@ -1887,15 +1889,21 @@ export function EventoForm({
 
           {alimentacionVisible && (
             <div className="border-t border-line pt-5 space-y-3">
-              <label className="flex items-start gap-3 cursor-pointer">
+              <label className={`flex items-start gap-3 ${alim.completo ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
                 <input
                   type="checkbox"
                   className="accent-amber-deep w-4 h-4 mt-1"
-                  checked={llevaAlimentacion}
+                  checked={llevaAlimentacion && !alim.completo}
+                  disabled={alim.completo}
                   onChange={(e) => setLlevaAlimentacion(e.target.checked)}
                 />
                 <span>
                   <span className="font-medium">Reservar alimentación</span>
+                  {alim.completo && (
+                    <span className="block text-sm text-status-no mt-0.5">
+                      Se completaron los lugares de alimentación. Podés inscribirte al evento sin alimentación.
+                    </span>
+                  )}
                   {alim.descripcion && (
                     <span className="block text-sm text-ink-2 mt-0.5">{alim.descripcion}</span>
                   )}

@@ -137,7 +137,9 @@ export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
         descripcion: servicio.descripcion,
         visual: c ?? null,
         cuotas: textoCuotas(c, evento.moneda_codigo),
-        ...(clave === 'transporte' ? { nivel: evento.transporte.ocupacion_nivel, completo: evento.transporte.completo } : sinCupo),
+        ...(clave === 'transporte'
+          ? { nivel: evento.transporte.completo ? null : evento.transporte.ocupacion_nivel, completo: evento.transporte.completo }
+          : { nivel: null, completo: evento.alimentacion.completo }),
       },
       (t, m) => (servicio.con_costo ? precioExtra(evento.extras_precio, clave, t, m) : 0),
     )

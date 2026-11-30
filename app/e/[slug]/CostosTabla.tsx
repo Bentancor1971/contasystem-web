@@ -88,7 +88,7 @@ export function CostosTabla({ datos, monedas }: { datos: CostosEventoDatos; mone
                       <BarraCupo nivel={f.nivel} completo={f.completo} className="mt-2" />
                     </div>
                   </div>
-                  <div className={`flex gap-5 sm:gap-0 font-mono tabular-nums ${f.visual ? 'pl-[3.25rem] sm:pl-0' : ''}`}>
+                  <div className={`flex gap-5 sm:gap-0 font-mono tabular-nums ${f.visual ? 'pl-[3.25rem] sm:pl-0' : ''} ${f.completo ? 'opacity-40 line-through' : ''}`}>
                     <Precio rotulo="Socio" c={f.socio} moneda={moneda} monedas={monedas} />
                     {datos.conNoSocio && <Precio rotulo="No socio" c={f.no_socio} moneda={moneda} monedas={monedas} />}
                   </div>
