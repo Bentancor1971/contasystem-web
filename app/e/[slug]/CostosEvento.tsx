@@ -15,6 +15,7 @@ import {
   type MonedaEvento,
 } from '@/lib/eventos-types'
 import { precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { BarraCupo, type NivelOcupacion } from './BarraCupo'
 
 type Tipo = 'socio' | 'no_socio'
 
@@ -25,6 +26,9 @@ export interface FilaCosto {
   concepto: string
   socio: Celda
   no_socio: Celda
+  /** Barra de cupo del concepto (null = sin cupo o sin barra). */
+  nivel: NivelOcupacion | null
+  completo: boolean
 }
 
 export interface CostosEventoDatos {
@@ -75,13 +79,15 @@ export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
   const tipos: Tipo[] = conNoSocio ? ['socio', 'no_socio'] : ['socio']
   const porClave = (clave: string) => evento.conceptos.find((c) => c.clave === clave)
   const filas: FilaCosto[] = []
-  const fila = (concepto: string, precio: (tipo: Tipo, moneda: string) => number | null) => {
-    const f: FilaCosto = { concepto, socio: null, no_socio: null }
+  const fila = (concepto: string, precio: (tipo: Tipo, moneda: string) => number | null,
+    cupo: { nivel: NivelOcupacion | null; completo: boolean } = { nivel: null, completo: false }) => {
+    const f: FilaCosto = { concepto, socio: null, no_socio: null, ...cupo }
     for (const t of tipos) f[t] = celda(monedas, (m) => precio(t, m))
     if (f.socio || f.no_socio) filas.push(f)
   }
 
-  // La inscripción, una fila por categoría (una sola si hay una).
+  // La inscripción, una fila por categoría (una sola si hay una). Su cupo es el
+  // del evento, que ya tiene su barra arriba.
   const cg = porClave('costo_general')
   const nombreCg = cg?.etiqueta || 'Inscripción'
   const categorias = [...new Map(evento.categorias.map((c) => [c.categoria_id, c.nombre])).entries()]
@@ -98,7 +104,8 @@ export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
     const visible = clave === 'transporte' ? evento.config.mostrar_transporte : evento.config.mostrar_alimentacion
     if (!servicio.disponible || !visible) continue
     const nombre = porClave(clave)?.nombre || (clave === 'transporte' ? 'Transporte' : 'Alimentación')
-    fila(nombre, (t, m) => (servicio.con_costo ? precioExtra(evento.extras_precio, clave, t, m) : 0))
+    fila(nombre, (t, m) => (servicio.con_costo ? precioExtra(evento.extras_precio, clave, t, m) : 0),
+      clave === 'transporte' ? { nivel: evento.transporte.ocupacion_nivel, completo: evento.transporte.completo } : undefined)
   }
 
   // Los agregados: el precio general del concepto (el de una categoría, si
@@ -106,9 +113,9 @@ export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
   for (const c of evento.conceptos.filter((x) => !x.clave)) {
     const general = (t: Tipo, m: string) => precioConcepto(c, null, t, m)
     const soloPorCategoria = c.con_costo && !c.precios.some((p) => !p.categoria_id) && c.precios.length > 0
-    const nombre = `${c.nombre}${c.completo ? ' (completo)' : ''}`
-    if (soloPorCategoria) filas.push({ concepto: nombre, socio: { texto: 'según categoría' }, no_socio: conNoSocio ? { texto: 'según categoría' } : null })
-    else fila(nombre, general)
+    const cupo = { nivel: c.ocupacion_nivel, completo: c.completo }
+    if (soloPorCategoria) filas.push({ concepto: c.nombre, socio: { texto: 'según categoría' }, no_socio: conNoSocio ? { texto: 'según categoría' } : null, ...cupo })
+    else fila(c.nombre, general, cupo)
   }
 
   const cuotas = evento.conceptos
@@ -148,7 +155,10 @@ export function CostosEvento({ evento }: { evento: EventoPublico }) {
           <tbody>
             {datos.filas.map((f) => (
               <tr key={f.concepto} className="border-t border-line align-top">
-                <td className="px-3 py-2 text-ink-2">{f.concepto}</td>
+                <td className="px-3 py-2 text-ink-2">
+                  {f.concepto}
+                  <BarraCupo nivel={f.nivel} completo={f.completo} className="mt-1.5" />
+                </td>
                 <td className="px-3 py-2 text-right font-mono"><Valor c={f.socio} monedas={evento.monedas} /></td>
                 {datos.conNoSocio && (
                   <td className="px-3 py-2 text-right font-mono"><Valor c={f.no_socio} monedas={evento.monedas} /></td>

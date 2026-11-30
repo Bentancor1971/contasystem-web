@@ -18,6 +18,7 @@ import {
   Laptop, Ticket, Gift, Package, Camera, Music, Mic, Award, Trophy, Star, Heart, Sparkles, Users,
 } from 'lucide-react'
 import { generarCronograma, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { BarraCupo } from './BarraCupo'
 
 /** El mismo catálogo de 24 íconos que el desktop (src/lib/conceptos-catalogo.ts). */
 const ICONOS: Record<string, ComponentType<{ className?: string }>> = {
@@ -106,8 +107,8 @@ export function TiendaConceptos({ conceptos, seleccion, onChange, precio, fmt, a
                       : !c.con_costo || p === 0 ? 'Sin costo'
                       : aDefinir ? 'Costo a informar'
                       : `${fmt(p)}${c.admite_cantidad ? ' c/u' : ''}`}
-                    {c.ultimos && !c.completo && <span className="ml-2 text-amber-deep">Últimos lugares</span>}
                   </span>
+                  {!c.completo && <BarraCupo nivel={c.ocupacion_nivel} className="mt-2" />}
                 </span>
               </label>
               {sel && (c.admite_cantidad || c.opciones.length > 0) && (

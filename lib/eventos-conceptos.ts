@@ -67,6 +67,11 @@ export interface ConceptoPublico extends Omit<ConceptoEvento, 'usados_desktop' |
    * conteo exacto (ver `nivelOcupacion` en lib/eventos.ts).
    */
   ultimos: boolean
+  /**
+   * Banda de ocupación para la barra de cupo (misma regla que el evento y el
+   * transporte: < 70 % baja, < 90 % media, si no alta). null = sin cupo.
+   */
+  ocupacion_nivel: 'baja' | 'media' | 'alta' | null
 }
 
 /** Cuánto de cada concepto agregado ya se tomó en la web: personas y unidades. */
@@ -79,9 +84,11 @@ export function conceptosPublicos(conceptos: ConceptoEvento[], uso: UsoConceptos
     const usados = c.usados_desktop + (c.admite_cantidad ? (u?.unidades ?? 0) : (u?.personas ?? 0))
     const completo = c.cupo != null && usados >= c.cupo
     const ultimos = c.cupo != null && c.cupo > 0 && !completo && usados / c.cupo >= 0.9
+    const pct = c.cupo != null && c.cupo > 0 ? usados / c.cupo : null
+    const ocupacion_nivel = pct == null ? null : pct < 0.7 ? 'baja' as const : pct < 0.9 ? 'media' as const : 'alta' as const
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { usados_desktop, cupo, ...resto } = c
-    return { ...resto, completo, ultimos }
+    return { ...resto, completo, ultimos, ocupacion_nivel }
   })
 }
 
