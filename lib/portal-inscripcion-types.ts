@@ -37,6 +37,12 @@ export interface CuentaInscripcion {
   datos_deposito: string | null
   puede_declarar: boolean
   puede_agregar: boolean
+  /**
+   * Cuotas sobre el total (lo manda el desktop): las cuotas se muestran y se
+   * marcan sumadas por vencimiento, y lo que se suma sigue a la inscripción.
+   * Falta en cuentas subidas antes de este cambio = modo por concepto.
+   */
+  cuotas_total?: boolean
   actualizado_at: string
 }
 export interface DeclaracionPortal {

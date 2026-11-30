@@ -127,6 +127,21 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
   const nf = new Intl.NumberFormat('es-UY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   const fmt = (n: number) => `${cuenta.moneda.simbolo || M} ${nf.format(n)}`
   const impagas = cuenta.items.flatMap((it) => it.cuotas.filter((q) => q.estado !== 'paga').map((q) => ({ ...q, concepto: it.nombre })))
+  // Cuotas sobre el total: la persona eligió "N cuotas" para todo, así que las
+  // ve (y las marca) sumadas por vencimiento; por dentro siguen por concepto.
+  const total = cuenta.cuotas_total === true
+  const porVencimiento = <T extends { vencimiento: string | null }>(qs: T[]) => {
+    const m = new Map<string, T[]>()
+    for (const q of qs) m.set(q.vencimiento || '9999-12-31', [...(m.get(q.vencimiento || '9999-12-31') ?? []), q])
+    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, g]) => g)
+  }
+  const todasLasCuotas = cuenta.items.flatMap((it) => it.cuotas)
+  const cuotasSumadas = porVencimiento(todasLasCuotas).map((g) => {
+    const importe = Math.round(g.reduce((s, q) => s + q.importe, 0) * 100) / 100
+    const pendiente = Math.round(g.reduce((s, q) => s + q.pendiente, 0) * 100) / 100
+    const estado = pendiente <= 0.001 ? 'paga' : g.some((q) => q.estado === 'vencida') ? 'vencida' : pendiente < importe ? 'parcial' : 'pendiente'
+    return { vencimiento: g[0].vencimiento, importe, pendiente, estado, ids: g.filter((q) => q.estado !== 'paga').map((q) => q.id) }
+  })
   const contadoPendiente = Math.max(0, cuenta.saldo - impagas.reduce((s, q) => s + q.pendiente, 0))
   const recalcular = (ids: string[]) => {
     const imp = contadoPendiente + impagas.filter((q) => ids.includes(q.id)).reduce((s, q) => s + q.pendiente, 0)
@@ -204,7 +219,7 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
               <span className="font-medium">{it.nombre}{it.cantidad > 1 ? ` × ${it.cantidad}` : ''}{it.opcion ? ` · ${it.opcion}` : ''}</span>
               <span className="font-mono">{it.importe > 0 ? fmt(it.importe) : 'Sin costo'}</span>
             </div>
-            {it.cuotas.length > 0 && (
+            {!total && it.cuotas.length > 0 && (
               <ul className="pl-2 text-sm font-mono text-ink-2 space-y-0.5">
                 {it.cuotas.map((q) => (
                   <li key={q.id} className="flex justify-between">
@@ -216,6 +231,19 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
             )}
           </div>
         ))}
+        {total && cuotasSumadas.length > 0 && (
+          <div className="border-t border-line pt-3 space-y-1">
+            <p className="label-mono">Tus cuotas</p>
+            <ul className="text-sm font-mono text-ink-2 space-y-0.5">
+              {cuotasSumadas.map((g, i) => (
+                <li key={g.vencimiento ?? `sv-${i}`} className="flex justify-between">
+                  <span>Cuota {i + 1} · {fecha(g.vencimiento)}</span>
+                  <span>{fmt(g.importe)} <span className={`ml-2 ${ESTADO_CUOTA[g.estado]?.cls ?? ''}`}>{ESTADO_CUOTA[g.estado]?.texto ?? g.estado}</span></span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       {/* Pagos y lo enviado */}
@@ -252,7 +280,18 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
           {impagas.length > 0 && (
             <div className="space-y-1">
               <p className="text-sm text-ink-2">¿Qué cuotas pagás? (si no marcás ninguna, se aplica a lo que vence primero)</p>
-              {impagas.map((q) => (
+              {total && cuotasSumadas.map((g, i) => g.ids.length === 0 ? null : (
+                <label key={g.vencimiento ?? `sv-${i}`} className="flex items-center gap-3 text-sm cursor-pointer">
+                  <input type="checkbox" className="accent-amber-deep w-4 h-4" checked={g.ids.every((id) => marcadas.includes(id))}
+                    onChange={(e) => {
+                      const n = e.target.checked ? [...new Set([...marcadas, ...g.ids])] : marcadas.filter((x) => !g.ids.includes(x))
+                      setMarcadas(n); recalcular(n)
+                    }} />
+                  <span className="flex-1">Cuota {i + 1} · {fecha(g.vencimiento)}{g.estado === 'vencida' ? ' · vencida' : ''}</span>
+                  <span className="font-mono">{fmt(g.pendiente)}</span>
+                </label>
+              ))}
+              {!total && impagas.map((q) => (
                 <label key={q.id} className="flex items-center gap-3 text-sm cursor-pointer">
                   <input type="checkbox" className="accent-amber-deep w-4 h-4" checked={marcadas.includes(q.id)}
                     onChange={(e) => { const n = e.target.checked ? [...marcadas, q.id] : marcadas.filter((x) => x !== q.id); setMarcadas(n); recalcular(n) }} />
@@ -317,7 +356,7 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
                     {ofrecible.concepto.opciones.map((x) => <option key={x} value={x}>{x}</option>)}
                   </select></div>
               )}
-              {ofrecible.concepto.permite_financiado && ofrecible.concepto.plan && (
+              {!total && ofrecible.concepto.permite_financiado && ofrecible.concepto.plan && (
                 <div><label className="label-mono block mb-1" htmlFor="cuo">Forma de pago</label>
                   <select id="cuo" className="field" value={agregarCuotas} onChange={(e) => setAgregarCuotas(Number(e.target.value))}>
                     {ofrecible.concepto.permite_contado && <option value={0}>Contado</option>}
@@ -326,7 +365,10 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
               )}
             </div>
           )}
-          {ofrecible && agregarCuotas > 0 && ofrecible.concepto.plan && (
+          {ofrecible && total && ofrecible.concepto.plan_total && todasLasCuotas.length > 0 && (
+            <p className="text-sm text-ink-2">Se suma a tus cuotas: se reparte en las que todavía no vencieron{ofrecible.en_cuotas && ofrecible.contado && ofrecible.en_cuotas > ofrecible.contado ? `, con el recargo (${fmt((ofrecible.en_cuotas ?? 0) * agregarCant)})` : ''}.</p>
+          )}
+          {ofrecible && !total && agregarCuotas > 0 && ofrecible.concepto.plan && (
             <ul className="text-sm font-mono text-ink-2">
               {generarCronograma(ofrecible.concepto.plan, agregarCuotas, (ofrecible.en_cuotas ?? ofrecible.contado ?? 0) * agregarCant, hoyUruguay())
                 .map((q) => <li key={q.numero} className="flex justify-between max-w-sm"><span>Cuota {q.numero} · {fecha(q.vencimiento)}</span><span>{fmt(q.importe)}</span></li>)}

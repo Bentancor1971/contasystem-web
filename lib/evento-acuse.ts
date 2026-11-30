@@ -17,7 +17,7 @@ import type {
 } from '@/lib/eventos-types'
 import { datosDepositoDe, esSoloSorteo, formatNumeroSorteo, simboloDe } from '@/lib/eventos-types'
 import { normalizarDatosDepositoMonedas, normalizarMonedas } from '@/lib/eventos'
-import { generarCronograma, hoyUruguay, normalizarConceptos } from '@/lib/eventos-conceptos'
+import { esModoTotal, generarCronograma, hoyUruguay, normalizarConceptos, sumarPorVencimiento } from '@/lib/eventos-conceptos'
 import { buscarEntradaEmitida } from '@/lib/entradas'
 import { loadGmailAccountForEmpresa } from '@/lib/birthday-template-store'
 import { loadEmpresaBranding } from '@/lib/empresa-branding'
@@ -345,7 +345,7 @@ export function prepararAcuse(
         const conceptos = normalizarConceptos(evento.conceptos)
         const base = (inscripcion.created_at || '').slice(0, 10) || hoyUruguay()
         const items = Array.isArray(inscripcion.items) ? inscripcion.items : []
-        return Object.entries(planes).flatMap(([id, n]) => {
+        const lista = Object.entries(planes).flatMap(([id, n]) => {
           const c = conceptos.find(x => x.id === id)
           if (!c?.plan || !(Number(n) >= 1)) return []
           const importe = c.clave === 'costo_general' ? Number(inscripcion.importe)
@@ -355,6 +355,10 @@ export function prepararAcuse(
           const nombre = c.clave === 'costo_general' ? 'Inscripción' : c.nombre
           return generarCronograma(c.plan, Number(n), importe, base).map(q => ({ concepto: nombre, numero: q.numero, importe: q.importe, vencimiento: q.vencimiento }))
         }).sort((a, b) => (a.vencimiento || '9999').localeCompare(b.vencimiento || '9999'))
+        // Cuotas sobre el total: la persona eligió N cuotas para todo; el mail
+        // las muestra sumadas por vencimiento ("Total · cuota 1").
+        if (esModoTotal(conceptos)) return sumarPorVencimiento(lista).map(q => ({ concepto: 'Total', ...q }))
+        return lista
       })(),
       otrosConceptos: (Array.isArray(inscripcion.items) ? inscripcion.items : []).map(it => ({
         nombre: String(it?.nombre || 'Concepto'), cantidad: Math.max(1, Number(it?.cantidad) || 1),
