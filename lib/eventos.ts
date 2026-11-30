@@ -1167,7 +1167,7 @@ export async function buscarInscripcionPrevia(
 ): Promise<InscripcionPrevia | null> {
   const { data: filas, error } = await admin
     .from('inscripciones_evento_remoto')
-    .select('id, numero, estado, modalidad, categoria_nombre, importe, transporte_importe, alimentacion_importe, moneda_codigo, referencia_transferencia, mail, nombre, apellido, motivo_rechazo, created_at')
+    .select('id, numero, estado, modalidad, categoria_nombre, importe, transporte_importe, alimentacion_importe, otros_importe, moneda_codigo, referencia_transferencia, mail, nombre, apellido, motivo_rechazo, created_at')
     .eq('evento_id', eventoId)
     .eq('documento_hash', hashDocumento(documento))
     .neq('estado', 'anulado')
@@ -1211,10 +1211,13 @@ export async function buscarInscripcionPrevia(
       (data.apellido as string | null) ?? '',
     ),
     categoria_nombre: (data.categoria_nombre as string | null) ?? null,
+    // Los conceptos agregados (otros_importe, 83_) también: sin ellos "Registrar
+    // mi pago" pedía menos que el acuse (30/11/2026: 4.100 contra 5.900).
     total:
       Number(data.importe ?? 0) +
       Number(data.transporte_importe ?? 0) +
-      Number(data.alimentacion_importe ?? 0),
+      Number(data.alimentacion_importe ?? 0) +
+      (Number(data.otros_importe) || 0),
     moneda_codigo: (data.moneda_codigo as string | null) ?? 'UYU',
     referencia_transferencia:
       modalidad === 'pago_transferencia'
