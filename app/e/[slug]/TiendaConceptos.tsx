@@ -17,7 +17,7 @@ import {
   Bus, Car, Plane, Hotel, BedDouble, Utensils, Coffee, Shirt, BookOpen, FileText, GraduationCap,
   Laptop, Ticket, Gift, Package, Camera, Music, Mic, Award, Trophy, Star, Heart, Sparkles, Users,
 } from 'lucide-react'
-import { generarCronograma, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { generarCronograma, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
 import { BarraCupo } from './BarraCupo'
 
 /** El mismo catálogo de 24 íconos que el desktop (src/lib/conceptos-catalogo.ts). */
@@ -150,6 +150,71 @@ export function TiendaConceptos({ conceptos, seleccion, onChange, precio, fmt, a
 
 /** Un concepto financiable con lo que costaría al contado y en cuotas. */
 export interface LineaFinanciable { concepto: ConceptoPublico; contado: number; enCuotas: number }
+
+/**
+ * Cuotas sobre el total (docs/eventos-cuotas-total-propuesta.md, en el
+ * desktop): una sola elección —contado o N cuotas— para todo lo que entra al
+ * plan del evento, con el cronograma sumado por vencimiento.
+ */
+export function FormaDePagoTotal({ lineas, n, maxN, onChange, fmt, fechaBase, soloContado = [] }: {
+  lineas: LineaFinanciable[]
+  /** 0 = contado. */
+  n: number
+  /** Hasta cuántas cuotas se ofrecen (la cuota mínima puede bajarlo). */
+  maxN: number
+  onChange: (n: number) => void
+  fmt: (n: number) => string
+  fechaBase: string
+  soloContado?: string[]
+}) {
+  if (lineas.length === 0) return null
+  const plan = lineas[0].concepto.plan
+  const contado = lineas.reduce((s, l) => s + l.contado, 0)
+  const enCuotas = lineas.reduce((s, l) => s + l.enCuotas, 0)
+  const crono = n > 0 ? sumarPorVencimiento(lineas.flatMap(l => (l.concepto.plan ? generarCronograma(l.concepto.plan, n, l.enCuotas, fechaBase) : []))) : []
+  const recargo = contado > 0 ? Math.round((enCuotas / contado - 1) * 100) : 0
+  const max = Math.max(1, Math.min(maxN, plan?.cuotas_max ?? 1))
+  return (
+    <div className="border-t border-line pt-5 space-y-4">
+      <p className="label-mono">Forma de pago</p>
+      <p className="text-sm text-ink-2 -mt-2">
+        Lo que elegiste se puede pagar al contado o en cuotas{recargo > 0 ? ` (en cuotas, +${recargo} %)` : ''}.
+      </p>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="font-medium">Total</span>
+          <select className="field w-auto" value={n} onChange={(e) => onChange(Number(e.target.value))} aria-label="Forma de pago del total">
+            <option value={0}>Contado · {fmt(contado)}</option>
+            {Array.from({ length: max }, (_, i) => (
+              <option key={i + 1} value={i + 1}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`} · {fmt(enCuotas)}</option>
+            ))}
+          </select>
+        </div>
+        {crono.length > 0 && (
+          <ul className="space-y-0.5 pl-1 text-sm font-mono text-ink-2">
+            {crono.map((q) => (
+              <li key={q.numero} className="flex justify-between max-w-sm">
+                <span>Cuota {q.numero} · {fechaCorta(q.vencimiento)}</span>
+                <span>{fmt(q.importe)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {plan && max < plan.cuotas_max && (
+          <p className="text-[12px] text-ink-3">Por la cuota mínima del evento, con lo que elegiste se puede hasta {max} {max === 1 ? 'cuota' : 'cuotas'}.</p>
+        )}
+      </div>
+      {soloContado.length > 0 && (
+        <p className="text-sm text-ink-2">
+          {enumerarNombres(soloContado)} {soloContado.length === 1 ? 'se paga' : 'se pagan'} siempre al contado.
+        </p>
+      )}
+      <p className="text-[12px] text-ink-3">
+        La primera cuota se paga en su vencimiento, no al inscribirte. Te mandamos el detalle por correo.
+      </p>
+    </div>
+  )
+}
 
 /** "A", "A y B", "A, B y C". */
 function enumerarNombres(xs: string[]): string {

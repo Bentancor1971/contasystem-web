@@ -21,8 +21,8 @@ import type {
   ResolucionPublica,
   TipoParticipante,
 } from '@/lib/eventos-types'
-import { enCuotasDe, hoyUruguay, precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
-import { FormaDePago, TiendaConceptos, type LineaFinanciable, type SeleccionConcepto } from './TiendaConceptos'
+import { cuotasPosibles, enCuotasDe, esModoTotal, hoyUruguay, precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { FormaDePago, FormaDePagoTotal, TiendaConceptos, type LineaFinanciable, type SeleccionConcepto } from './TiendaConceptos'
 import {
   ALIMENTACION_SIN_RESTRICCION,
   datosDepositoDe,
@@ -57,6 +57,9 @@ function formatImporte(n: number, codigo: string, monedas: MonedaEvento[]): stri
  * Barra de cupo de transporte: banda cualitativa + color, relleno por banda (no
  * el % exacto). Mismo criterio que la barra de cupo del evento en page.tsx.
  */
+/** Clave de cuotasSel con la elección única de las cuotas sobre el total. */
+const CUOTAS_TOTAL = '__total__'
+
 const BARRA_TRANSPORTE = {
   baja:  { texto: 'Lugares disponibles', fill: '34%', texto_cls: 'text-status-ok',   barra_cls: 'bg-status-ok' },
   media: { texto: 'Últimos lugares',     fill: '70%', texto_cls: 'text-status-warn', barra_cls: 'bg-status-warn' },
@@ -637,8 +640,15 @@ export function EventoForm({
     precioConcepto(c, categoriaPrecioId, tipo, moneda, enCuotas)
   const puedeCuotas = (c: ConceptoPublico | undefined): c is ConceptoPublico =>
     !!c && !aDefinir && c.permite_financiado && !!c.plan
+  // Cuotas sobre el total: una sola elección (T3), guardada bajo CUOTAS_TOTAL y
+  // limitada por la cuota mínima (T6, maxCuotasTotal, más abajo).
+  const modoTotal = esModoTotal(conceptos)
+  const nTotalPedido = cuotasSel[CUOTAS_TOTAL] ?? 0
   const cuotasDe = (c: ConceptoPublico | undefined): number =>
-    !puedeCuotas(c) ? 0 : (cuotasSel[c.id] ?? (c.permite_contado ? 0 : c.plan!.cuotas_max))
+    !puedeCuotas(c) ? 0
+      // Con el tope de la cuota mínima: si cambia lo elegido y baja el máximo, no queda pedido de más.
+      : modoTotal ? (c.plan_total ? Math.min(nTotalPedido, maxCuotasTotal) : 0)
+      : (cuotasSel[c.id] ?? (c.permite_contado ? 0 : c.plan!.cuotas_max))
   const conClave = (k: string) => conceptos.find((c) => c.clave === k)
   const cgConcepto = conClave('costo_general')
   const trConcepto = conClave('transporte')
@@ -665,6 +675,11 @@ export function EventoForm({
     return [{ concepto: c, sel, contado, enCuotas }]
   })
   const efectivo = (c: ConceptoPublico | undefined, contado: number, enCuotas: number) => (cuotasDe(c) > 0 ? enCuotas : contado)
+  const maxCuotasTotal = (() => {
+    const ref = lineasCuotas.find((l) => l.concepto.plan_total)?.concepto
+    if (!modoTotal || !ref?.plan) return 0
+    return cuotasPosibles(ref.plan, lineasCuotas.reduce((s, l) => s + l.enCuotas, 0), ref.cuota_minima)
+  })()
   const lineaDe = (c: ConceptoPublico | undefined) => lineasCuotas.find((l) => l.concepto.id === c?.id)
   const categoriaEfectiva = lineaDe(cgConcepto) ? efectivo(cgConcepto, categoriaImporte, lineaDe(cgConcepto)!.enCuotas) : categoriaImporte
   const transporteEfectivo = lineaDe(trConcepto) ? efectivo(trConcepto, transporteImporte, lineaDe(trConcepto)!.enCuotas) : transporteImporte
@@ -1968,14 +1983,25 @@ export function EventoForm({
             fmt={(n) => fmt(n)}
             aDefinir={aDefinir}
           />
-          <FormaDePago
+          {modoTotal && (
+            <FormaDePagoTotal
+              lineas={lineasCuotas}
+              n={Math.min(nTotalPedido, maxCuotasTotal)}
+              maxN={maxCuotasTotal}
+              onChange={(n) => setCuotasSel({ [CUOTAS_TOTAL]: n })}
+              fmt={(n) => fmt(n)}
+              fechaBase={hoyUruguay()}
+              soloContado={soloContado}
+            />
+          )}
+          {!modoTotal && <FormaDePago
             lineas={lineasCuotas}
             cuotas={cuotasSel}
             onChange={setCuotasSel}
             fmt={(n) => fmt(n)}
             fechaBase={hoyUruguay()}
             soloContado={soloContado}
-          />
+          />}
 
           {/* Sorteo: opt-in, no cambia el total. Se ofrece SÓLO a quien puede
               participar; al resto se le informa o se le oculta según el caso (ver

@@ -11,7 +11,7 @@
  * persona sigue saliendo del formulario, con su categoría y su condición.
  */
 import { precioExtra, type EventoPublico } from '@/lib/eventos-types'
-import { precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { esModoTotal, generarCronograma, precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
 import type { NivelOcupacion } from './BarraCupo'
 import { CostosTabla } from './CostosTabla'
 
@@ -46,6 +46,8 @@ export interface CostosEventoDatos {
   conNoSocio: boolean
   /** Aclaración de quién paga la tarifa de socio. */
   notaSocio: string | null
+  /** Cuotas sobre el total: "Todo lo que elijas se puede pagar hasta en 3 cuotas…". */
+  notaCuotas: string | null
 }
 
 function celda(monedas: string[], precio: (moneda: string) => number | null): Celda {
@@ -76,6 +78,10 @@ function recargo(c: ConceptoPublico, monedaBase: string): string {
 }
 
 function textoCuotas(c: ConceptoPublico | undefined, monedaBase: string): string | null {
+  // Sobre el total, las cuotas se anuncian una vez arriba; en la fila sólo se
+  // marca lo que no entra.
+  if (c?.solo_contado) return 'siempre al contado'
+  if (c?.plan_total) return null
   if (!c?.permite_financiado || !c.plan || c.plan.cuotas_max < 2) return null
   return `hasta ${c.plan.cuotas_max} cuotas${recargo(c, monedaBase)}`
 }
@@ -170,10 +176,22 @@ export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
   ].filter((g) => g.filas.length > 0)
   if (!grupos.length) return null
 
+  // Cuotas sobre el total: una línea para todo, con las fechas del plan.
+  const ref = evento.conceptos.find((c) => c.plan_total && c.plan)
+  let notaCuotas: string | null = null
+  if (esModoTotal(evento.conceptos) && ref?.plan) {
+    const fechas = generarCronograma(ref.plan, ref.plan.cuotas_max, 100, '0000-00-00').map((q) => q.vencimiento).filter((f): f is string => !!f)
+    const corta = (f: string) => { const [, m, d] = f.split('-'); return `${Number(d)}/${m}` }
+    const lista = fechas.length <= 1 ? fechas.map(corta).join('') : `${fechas.slice(0, -1).map(corta).join(', ')} y ${corta(fechas[fechas.length - 1])}`
+    const n = ref.plan.cuotas_max
+    notaCuotas = n < 2 ? null
+      : `Todo lo que elijas se puede pagar hasta en ${n} cuotas${recargo(ref, evento.moneda_codigo)}${lista ? `: ${lista}` : ''}.`
+  }
+
   const notaSocio = !conNoSocio ? null
     : evento.modo_tolerancia === 'sin_restriccion' ? 'Tarifa de socio: para quienes son socios de la institución.'
     : 'Tarifa de socio: para socios con la cuota al día. El formulario te dice cuál te corresponde al ingresar tu cédula.'
-  return { grupos, conNoSocio, notaSocio }
+  return { grupos, conNoSocio, notaSocio, notaCuotas }
 }
 
 export function CostosEvento({ evento }: { evento: EventoPublico }) {

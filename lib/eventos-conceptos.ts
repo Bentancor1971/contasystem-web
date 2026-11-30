@@ -53,6 +53,16 @@ export interface ConceptoEvento {
    * queden lugares (el escritorio lo sigue ofreciendo).
    */
   completo_manual: boolean
+  /**
+   * Cuotas sobre el total (docs/eventos-cuotas-total-propuesta.md, en el
+   * desktop): el concepto entra al plan único del evento. Su `plan` y su precio
+   * en cuotas ya vienen resueltos; la persona elige UNA vez para todo.
+   */
+  plan_total: boolean
+  /** En modo total, va siempre al contado (T1). */
+  solo_contado: boolean
+  /** Cuota mínima del plan del total (T6); null = sin mínimo. */
+  cuota_minima: number | null
   usados_desktop: number
   admite_cantidad: boolean
   cantidad_max: number | null
@@ -133,6 +143,9 @@ export function normalizarConceptos(raw: unknown): ConceptoEvento[] {
       imagen_url: typeof r.imagen_url === 'string' && /^https?:\/\//.test(r.imagen_url) ? r.imagen_url : null,
       cupo: num(r.cupo),
       completo_manual: r.completo === true,
+      plan_total: r.plan_total === true,
+      solo_contado: r.solo_contado === true,
+      cuota_minima: num(r.cuota_minima),
       usados_desktop: Number(r.usados_desktop) || 0,
       admite_cantidad: r.admite_cantidad === true,
       cantidad_max: num(r.cantidad_max),
@@ -220,6 +233,35 @@ export interface CuotaPropuesta { numero: number; importe: number; vencimiento: 
  * toma va a la última elegida, el redondeo a la primera, y las cuotas ya
  * vencidas a `fechaBase` se suman a la primera que no venció (D2).
  */
+/** ¿El evento financia sobre el total? Lo dice cualquier concepto que entra al plan único. */
+export const esModoTotal = (conceptos: { plan_total: boolean }[]) => conceptos.some(c => c.plan_total)
+
+/**
+ * Hasta cuántas cuotas se ofrecen sobre `total` (T6, misma regla que el
+ * desktop, `cuotasPosibles`): la cuota más chica del cronograma no puede quedar
+ * por debajo del mínimo. Al menos 1.
+ */
+export function cuotasPosibles(plan: PlanCuotas, total: number, minimo: number | null | undefined): number {
+  const max = Math.max(1, plan.cuotas_max)
+  if (!minimo || minimo <= 0 || total <= 0) return max
+  for (let n = max; n > 1; n--) {
+    const cs = generarCronograma(plan, n, total, '0000-00-00')
+    if (cs.length && Math.min(...cs.map(c => c.importe)) >= minimo - 0.001) return n
+  }
+  return 1
+}
+
+/** Las cuotas de varios conceptos sumadas por vencimiento (lo que ve la persona en modo total). */
+export function sumarPorVencimiento(cuotas: { vencimiento: string | null; importe: number }[]): { numero: number; vencimiento: string | null; importe: number }[] {
+  const por = new Map<string, number>()
+  for (const c of cuotas) {
+    const k = c.vencimiento || '9999-12-31'
+    por.set(k, r2((por.get(k) ?? 0) + c.importe))
+  }
+  return [...por.entries()].sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, importe], i) => ({ numero: i + 1, vencimiento: k === '9999-12-31' ? null : k, importe }))
+}
+
 export function generarCronograma(plan: PlanCuotas, n: number, total: number, fechaBase: string): CuotaPropuesta[] {
   total = r2(total)
   if (total <= 0) return []

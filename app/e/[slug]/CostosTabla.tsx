@@ -60,6 +60,9 @@ export function CostosTabla({ datos, monedas }: { datos: CostosEventoDatos; mone
         )}
       </div>
 
+      {datos.notaCuotas && (
+        <p className="mb-3 rounded-lg bg-amber-deep/10 px-3 py-2 text-sm text-amber-deep">{datos.notaCuotas}</p>
+      )}
       {/* Ancho: los precios en dos columnas a la derecha, con su encabezado.
           Celular: debajo del nombre, cada uno con su rótulo, para que el
           nombre y la descripción no queden apretados en una tira angosta. */}

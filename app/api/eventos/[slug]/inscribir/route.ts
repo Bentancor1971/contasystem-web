@@ -45,7 +45,7 @@ import { loadEventoWebConfig } from '@/lib/evento-web-config'
 import { loadGmailAccountForEmpresa } from '@/lib/birthday-template-store'
 import { enviarAcuseInscripcion, origenPublico } from '@/lib/evento-acuse'
 import { LIMITES, permitido, RESPUESTA_429 } from '@/lib/rate-limit'
-import { enCuotasDe, normalizarConceptos, precioConcepto } from '@/lib/eventos-conceptos'
+import { cuotasPosibles, enCuotasDe, esModoTotal, normalizarConceptos, precioConcepto } from '@/lib/eventos-conceptos'
 import type { CambioDato } from '@/lib/recibo-evento-email'
 
 export const runtime = 'nodejs'
@@ -416,9 +416,17 @@ export async function POST(
         if (n >= 1) planesPedidos[k] = n
       }
     }
+    // Cuotas sobre el total (T3): una sola elección para todo lo que entra al
+    // plan del evento. Se toma la cantidad pedida (la misma en todos) y se
+    // aplica a cada concepto que entra, aunque el pedido no lo nombre.
+    const modoTotal = esModoTotal(conceptos)
+    const nTotal = modoTotal
+      ? Math.max(0, ...conceptos.filter((c) => c.plan_total).map((c) => planesPedidos[c.id] ?? 0))
+      : 0
     /** Cuotas efectivas de un concepto: lo pedido (hasta el máximo); sólo en cuotas sin pedir = el máximo. */
     const cuotasDe = (c: (typeof conceptos)[number] | undefined): number => {
       if (!c || aDefinirEv || !c.permite_financiado || !c.plan) return 0
+      if (modoTotal) return c.plan_total ? Math.min(nTotal, c.plan.cuotas_max) : 0
       const pedido = planesPedidos[c.id] ?? 0
       if (pedido >= 1) return Math.min(pedido, c.plan.cuotas_max)
       return c.permite_contado ? 0 : c.plan.cuotas_max
@@ -479,6 +487,17 @@ export async function POST(
       (tr && planesFinal[tr.id] ? transporteImporte : 0) +
       (al && planesFinal[al.id] ? alimentacionImporte : 0) +
       itemsFinal.filter((x) => x.cuotas).reduce((s, x) => s + x.importe, 0)
+    // T6: la cuota mínima del plan del total limita cuántas cuotas.
+    if (modoTotal && nTotal > 0) {
+      const ref = conceptos.find((c) => c.plan_total && c.plan)
+      const max = ref?.plan ? cuotasPosibles(ref.plan, financiado, ref.cuota_minima) : nTotal
+      if (nTotal > max) {
+        return NextResponse.json(
+          { error: `Con la cuota mínima del evento, lo que elegiste se puede pagar en hasta ${max} ${max === 1 ? 'cuota' : 'cuotas'}.` },
+          { status: 400 },
+        )
+      }
+    }
 
     // Sorteo (opcional, opt-in): sólo si el evento lo tiene, la config web no lo
     // oculta, la persona lo pidió y es elegible. La elegibilidad se re-decide acá
