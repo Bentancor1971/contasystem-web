@@ -151,10 +151,17 @@ export function TiendaConceptos({ conceptos, seleccion, onChange, precio, fmt, a
 /** Un concepto financiable con lo que costaría al contado y en cuotas. */
 export interface LineaFinanciable { concepto: ConceptoPublico; contado: number; enCuotas: number }
 
+/** "A", "A y B", "A, B y C". */
+function enumerarNombres(xs: string[]): string {
+  return xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}`
+}
+
 const fechaCorta = (f: string | null) => (f ? f.split('-').reverse().join('/') : 'sin vencimiento')
 
-export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase }: {
+export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase, soloContado = [] }: {
   lineas: LineaFinanciable[]
+  /** Lo elegido que no admite cuotas: se nombra para que no parezca un olvido. */
+  soloContado?: string[]
   cuotas: Record<string, number>
   onChange: (c: Record<string, number>) => void
   fmt: (n: number) => string
@@ -164,19 +171,25 @@ export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase }: {
   return (
     <div className="border-t border-line pt-5 space-y-4">
       <p className="label-mono">Forma de pago</p>
+      <p className="text-sm text-ink-2 -mt-2">
+        Las cuotas son por concepto: {lineas.length === 1 ? 'éste es el que admite' : 'éstos son los que admiten'} pagarse en cuotas. Elegí para cada uno contado o en cuántas.
+      </p>
       {lineas.map(({ concepto: c, contado, enCuotas }) => {
         const max = c.plan?.cuotas_max ?? 1
         const n = cuotas[c.id] ?? (c.permite_contado ? 0 : max)
         const crono = n > 0 && c.plan ? generarCronograma(c.plan, n, enCuotas, fechaBase) : []
+        // El Costo General es "la inscripción" para quien se anota: así lo
+        // llaman la lista de costos, el acuse y el cronograma del mail.
+        const nombre = c.clave === 'costo_general' ? 'Inscripción' : c.nombre
         return (
           <div key={c.id} className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="font-medium">{c.nombre}</span>
+              <span className="font-medium">{nombre}</span>
               <select
                 className="field w-auto"
                 value={n}
                 onChange={(e) => onChange({ ...cuotas, [c.id]: Number(e.target.value) })}
-                aria-label={`Forma de pago de ${c.nombre}`}
+                aria-label={`Forma de pago de ${nombre}`}
               >
                 {c.permite_contado && <option value={0}>Contado · {fmt(contado)}</option>}
                 {Array.from({ length: max }, (_, i) => (
@@ -197,6 +210,11 @@ export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase }: {
           </div>
         )
       })}
+      {soloContado.length > 0 && (
+        <p className="text-sm text-ink-2">
+          {enumerarNombres(soloContado)} {soloContado.length === 1 ? 'se paga' : 'se pagan'} al contado.
+        </p>
+      )}
       <p className="text-[12px] text-ink-3">
         La primera cuota se paga en su vencimiento, no al inscribirte. Te mandamos el detalle por correo.
       </p>

@@ -672,6 +672,13 @@ export function EventoForm({
   const otrosImporte = itemsElegidos.reduce((s, it) => s + efectivo(it.concepto, it.contado, it.enCuotas), 0)
   const enCuotasTotal = lineasCuotas.filter((l) => cuotasDe(l.concepto) > 0).reduce((s, l) => s + l.enCuotas, 0)
   const total = categoriaEfectiva + transporteEfectivo + alimentacionEfectiva + otrosImporte
+  // Lo elegido con importe que no se puede financiar: la forma de pago lo nombra.
+  const soloContado = [
+    ...(categoriaImporte > 0 && !lineaDe(cgConcepto) ? ['La inscripción'] : []),
+    ...(transporteImporte > 0 && !lineaDe(trConcepto) ? [trConcepto?.nombre || 'Transporte'] : []),
+    ...(alimentacionImporte > 0 && !lineaDe(alConcepto) ? [alConcepto?.nombre || 'Alimentación'] : []),
+    ...itemsElegidos.filter((it) => it.contado > 0 && !lineaDe(it.concepto)).map((it) => it.concepto.nombre),
+  ]
   const planesElegidos = Object.fromEntries(
     lineasCuotas.map((l) => [l.concepto.id, cuotasDe(l.concepto)] as const).filter(([, n]) => n > 0),
   )
@@ -1967,6 +1974,7 @@ export function EventoForm({
             onChange={setCuotasSel}
             fmt={(n) => fmt(n)}
             fechaBase={hoyUruguay()}
+            soloContado={soloContado}
           />
 
           {/* Sorteo: opt-in, no cambia el total. Se ofrece SÓLO a quien puede

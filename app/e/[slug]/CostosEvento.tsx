@@ -114,7 +114,7 @@ export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
     .sort(([a, na], [b, nb]) => precioBase(a) - precioBase(b) || na.localeCompare(nb))
   for (const [id, nombre] of categorias) {
     const f = nueva(
-      { id: `cat-${id}`, nombre: categorias.length > 1 ? nombre : (cg?.etiqueta || 'Inscripción'), descripcion: null, visual: null, cuotas: null, ...sinCupo },
+      { id: `cat-${id}`, nombre: categorias.length > 1 ? nombre : 'Inscripción', descripcion: null, visual: null, cuotas: null, ...sinCupo },
       (t, m) => {
         const c = evento.categorias.find((x) => x.categoria_id === id && x.moneda_codigo === m)
         return c ? (t === 'socio' ? c.precio_socio : c.precio_no_socio) : null
@@ -164,7 +164,7 @@ export function armarCostos(evento: EventoPublico): CostosEventoDatos | null {
   }
 
   const grupos: GrupoCostos[] = [
-    { titulo: cg?.etiqueta || 'Inscripción', nota: textoCuotas(cg, evento.moneda_codigo), filas: inscripcion },
+    { titulo: 'Inscripción', nota: textoCuotas(cg, evento.moneda_codigo), filas: inscripcion },
     { titulo: 'Servicios', nota: null, filas: servicios },
     { titulo: 'Opcionales', nota: 'se suman en el formulario', filas: opcionales },
   ].filter((g) => g.filas.length > 0)
