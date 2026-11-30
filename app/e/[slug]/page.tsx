@@ -25,6 +25,7 @@ import { eleccionPublica } from '@/lib/elecciones'
 import { sanitizeHtml } from '@/lib/sanitize-html'
 import { EleccionPublicaPage, metadataEleccion } from './EleccionPublica'
 import { EventoForm } from './EventoForm'
+import { CostosEvento } from './CostosEvento'
 import { ResultadoSorteo } from './ResultadoSorteo'
 
 export const runtime = 'nodejs'
@@ -216,6 +217,7 @@ export default async function EventoPublicoPage({
                   {evento.texto_antes}
                 </p>
               )}
+              <CostosEvento evento={evento} />
             </>
           )}
           <div className="perforated mt-8" />
