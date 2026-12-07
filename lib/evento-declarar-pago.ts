@@ -3,8 +3,9 @@
  * las dos puertas:
  *
  *   - POST /api/eventos/[slug]/pago — el formulario del evento: la persona se
- *     identifica con la cédula o con la referencia del mail (IN1234); para
- *     reemplazar un aviso, con las dos.
+ *     identifica con la cédula o con la referencia del mail (IN1234). Si ya
+ *     hay un aviso sin verificar, no lo reemplaza: le manda al mail de la
+ *     inscripción el link único para corregirlo.
  *   - POST /api/eventos/pago-link — el link único del mail (/d/{token},
  *     docs/supabase/86_eventos_link_pago_inscripcion.sql): el token ya la
  *     identifica.
@@ -17,10 +18,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { maskMail } from '@/lib/eventos'
 import { loadEventoWebConfig } from '@/lib/evento-web-config'
 import { loadGmailAccountForEmpresa } from '@/lib/birthday-template-store'
-import { enviarAcuseInscripcion } from '@/lib/evento-acuse'
+import { enviarAcuseInscripcion, origenPublico } from '@/lib/evento-acuse'
 import { normalizeDocumento } from '@/lib/documento'
 import type { EstadoInscripcionRemota, EventoRemoto, ModalidadInscripcion } from '@/lib/eventos-types'
-import { normalizarReferencia } from '@/lib/eventos-types'
+import { enviarLinkCorreccionPago } from '@/lib/evento-link-correccion'
+import { LIMITES, permitido, RESPUESTA_429 } from '@/lib/rate-limit'
 
 /** Estados de inscripción para los que declarar un pago nuevo tiene sentido. */
 export const ESTADOS_CON_PAGO_PENDIENTE = new Set(['pendiente', 'importado'])
@@ -52,22 +54,18 @@ export async function declararPagoInscripcion(
     insc: Record<string, unknown>
     referencia: string
     /**
-     * El link único ya prueba quién es: puede reemplazar una declaración
-     * pendiente sin el N° de inscripción.
+     * El link único (/d/) prueba quién es: sólo por ahí se reemplaza una
+     * declaración pendiente.
      */
     porLink: boolean
-    /** Formulario: el N° de inscripción que escribió, para reemplazar. */
-    numeroDeclarado?: string
     /**
-     * Formulario: con qué se identificó. Por la referencia (IN1234, correlativa)
-     * reemplazar un aviso pide además la cédula; por la cédula, la referencia.
-     * Con las dos, entra por la cédula y la referencia se compara.
+     * Formulario: el pedido, para el tope de envíos y el origen del link de
+     * corrección que se manda por mail cuando ya hay un aviso pendiente.
      */
-    identificadoPor?: 'cedula' | 'numero'
+    req?: Request
   },
 ): Promise<NextResponse> {
   const { evento, insc, referencia, porLink } = p
-  const numeroDeclarado = p.numeroDeclarado ?? ''
 
   // E10/E1: sólo tiene sentido declarar un pago NUEVO para una reserva que
   // sigue sin resolverse.
@@ -99,31 +97,11 @@ export async function declararPagoInscripcion(
   if (insertErr) {
     if (insertErr.code === '23505') {
       // Ya había una declaración pendiente para esta inscripción. Por el
-      // formulario, actualizarla exige el N° de SU inscripción (viene en su
-      // acuse): la cédula sola es un dato semipúblico. Por el link, el token
-      // ya lo prueba.
-      if (!porLink && (!insc.numero || normalizarReferencia(numeroDeclarado) !== normalizarReferencia(insc.numero as string))) {
-        if (p.identificadoPor === 'numero') {
-          // `requiere_cedula`: el formulario pide la cédula y reenvía con las dos.
-          return NextResponse.json(
-            {
-              error: 'Ya tenés una transferencia declarada sin verificar. Para reemplazarla, indicá también tu cédula.',
-              requiere_cedula: true,
-            },
-            { status: 409 },
-          )
-        }
-        // `requiere_numero` le dice al formulario que pida el número (revisión 27/11, §2.3).
-        return NextResponse.json(
-          {
-            error: numeroDeclarado
-              ? 'El N° de inscripción no coincide con el de tu acuse.'
-              : 'Ya tenés una transferencia declarada sin verificar. Para reemplazarla, indicá el N° de inscripción que figura en el mail de tu inscripción.',
-            requiere_numero: true,
-          },
-          { status: 409 },
-        )
-      }
+      // formulario NO se reemplaza: la cédula es semipública y la referencia
+      // (IN1234) es correlativa y la muestra la búsqueda por cédula, así que
+      // ninguna de las dos prueba quién es. Se le manda al mail de SU
+      // inscripción el link único (/d/), que sí reemplaza (07/12).
+      if (!porLink) return await responderConLinkPorMail(admin, evento, insc, p.req)
       const { error: updateErr } = await admin
         .from('pagos_evento_remoto')
         .update({ referencia, moneda_codigo: monedaPago })
@@ -226,4 +204,43 @@ export async function declararPagoInscripcion(
     // va a ocurrir, pero tampoco espera al SMTP para contestar.
     mail_mask: mailMask,
   })
+}
+
+/**
+ * Ya hay un aviso pendiente y se pidió por el formulario: se manda el link de
+ * corrección al mail de la inscripción. `link_enviado` le dice al formulario
+ * que muestre a dónde salió, en vez de un error. Con su propio tope por IP
+ * (el del reenvío del acuse): cada pedido es un mail real.
+ */
+async function responderConLinkPorMail(
+  admin: SupabaseClient,
+  evento: EventoRemoto,
+  insc: Record<string, unknown>,
+  req: Request | undefined,
+): Promise<NextResponse> {
+  const yaHay = 'Ya avisaste un pago para esta inscripción y todavía no se verificó.'
+  if (!req) return NextResponse.json({ error: yaHay }, { status: 409 })
+  if (!(await permitido(admin, req, LIMITES.reenviarAcuse))) {
+    return NextResponse.json(RESPUESTA_429, { status: 429 })
+  }
+  const destino = ((insc.mail as string | null) ?? '').trim()
+  const r = await enviarLinkCorreccionPago(admin, { evento, insc, origen: origenPublico(req) })
+  if (!r.enviado) {
+    return NextResponse.json(
+      {
+        error: r.motivo === 'sin_destino'
+          ? `${yaHay} Tu inscripción no tiene un correo registrado: para corregirlo, comunicate con la organización.`
+          : `${yaHay} No pudimos mandarte el link para corregirlo: reintentá más tarde o comunicate con la organización.`,
+      },
+      { status: 409 },
+    )
+  }
+  return NextResponse.json(
+    {
+      error: `${yaHay} Para corregirlo, te mandamos un link a ${maskMail(destino) ?? 'tu correo'}.`,
+      link_enviado: true,
+      mail_mask: maskMail(destino),
+    },
+    { status: 409 },
+  )
 }

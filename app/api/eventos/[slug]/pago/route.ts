@@ -1,11 +1,11 @@
 /**
  * POST /api/eventos/[slug]/pago
- *   body: { documento?, numero?, referencia }
+ *   body: { documento? | numero?, referencia }
  *
  * La persona se identifica con la cédula o con la referencia de su inscripción
- * (IN1234, la del mail). Con las dos, entra por la cédula y la referencia
- * prueba que puede reemplazar un aviso anterior; con sólo la referencia, para
- * reemplazar hace falta además la cédula (las referencias son correlativas).
+ * (IN1234, la del mail). Si ya hay un aviso sin verificar, no se reemplaza acá:
+ * se le manda al mail de la inscripción el link único para corregirlo
+ * (lib/evento-link-correccion.ts).
  *
  * Endpoint PÚBLICO. Registra la DECLARACIÓN de pago por transferencia de una
  * inscripción ya existente (típicamente una reserva). No confirma nada: deja
@@ -31,10 +31,8 @@ interface Body {
   documento?: unknown
   referencia?: unknown
   /**
-   * N° de inscripción (IN1234, o INS-xxxx en las de antes de 85_) de SU acuse. Sólo se exige cuando ya hay una
-   * declaración pendiente para esta inscripción (ver E10 más abajo): la cédula
-   * sola es un dato semipúblico y no alcanza para probar que quien pide el
-   * cambio es la misma persona.
+   * Referencia de la inscripción (IN1234, o INS-xxxx en las de antes de 85_),
+   * en vez de la cédula. Con la cédula, se ignora.
    */
   numero?: unknown
 }
@@ -126,7 +124,7 @@ export async function POST(
           { status: 404 },
         )
       }
-      return await declararPagoInscripcion(admin, { evento, insc: fila, referencia, porLink: false, identificadoPor: 'numero' })
+      return await declararPagoInscripcion(admin, { evento, insc: fila, referencia, porLink: false, req })
     }
 
     const documentoHash = hashDocumento(documento)
@@ -157,7 +155,7 @@ export async function POST(
       )
     }
 
-    return await declararPagoInscripcion(admin, { evento, insc, referencia, porLink: false, numeroDeclarado, identificadoPor: 'cedula' })
+    return await declararPagoInscripcion(admin, { evento, insc, referencia, porLink: false, req })
   } catch (err) {
     console.error('[POST /api/eventos/[slug]/pago] error:', err)
     return NextResponse.json(
