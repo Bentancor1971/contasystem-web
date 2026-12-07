@@ -3,7 +3,8 @@
  * las dos puertas:
  *
  *   - POST /api/eventos/[slug]/pago — el formulario del evento: la persona se
- *     identifica con la cédula (y el N° de inscripción para reemplazar).
+ *     identifica con la cédula o con la referencia del mail (IN1234); para
+ *     reemplazar un aviso, con las dos.
  *   - POST /api/eventos/pago-link — el link único del mail (/d/{token},
  *     docs/supabase/86_eventos_link_pago_inscripcion.sql): el token ya la
  *     identifica.
@@ -57,6 +58,12 @@ export async function declararPagoInscripcion(
     porLink: boolean
     /** Formulario: el N° de inscripción que escribió, para reemplazar. */
     numeroDeclarado?: string
+    /**
+     * Formulario: con qué se identificó. Por la referencia (IN1234, correlativa)
+     * reemplazar un aviso pide además la cédula; por la cédula, la referencia.
+     * Con las dos, entra por la cédula y la referencia se compara.
+     */
+    identificadoPor?: 'cedula' | 'numero'
   },
 ): Promise<NextResponse> {
   const { evento, insc, referencia, porLink } = p
@@ -96,6 +103,16 @@ export async function declararPagoInscripcion(
       // acuse): la cédula sola es un dato semipúblico. Por el link, el token
       // ya lo prueba.
       if (!porLink && (!insc.numero || normalizarReferencia(numeroDeclarado) !== normalizarReferencia(insc.numero as string))) {
+        if (p.identificadoPor === 'numero') {
+          // `requiere_cedula`: el formulario pide la cédula y reenvía con las dos.
+          return NextResponse.json(
+            {
+              error: 'Ya tenés una transferencia declarada sin verificar. Para reemplazarla, indicá también tu cédula.',
+              requiere_cedula: true,
+            },
+            { status: 409 },
+          )
+        }
         // `requiere_numero` le dice al formulario que pida el número (revisión 27/11, §2.3).
         return NextResponse.json(
           {

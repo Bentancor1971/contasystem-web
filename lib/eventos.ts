@@ -33,6 +33,7 @@ import {
   esEstadoSocio,
   esSoloSorteo,
   formatNumeroSorteo,
+  normalizarReferencia,
   opcionesConSinRestriccion,
   puedeInscribirse,
 } from '@/lib/eventos-types'
@@ -1176,6 +1177,66 @@ export async function buscarInscripcionPrevia(
   if (error) throw new Error(`Error buscando inscripción previa: ${error.message}`)
   const data = elegirVigente(filas ?? [])
   if (!data) return null
+  return previaDeFila(admin, data)
+}
+
+/**
+ * La inscripción de un evento con esa referencia (IN1234, o INS-0002 en las de
+ * antes de 85_), con todas sus columnas, o null. Mismo criterio que la cédula:
+ * la vigente (`elegirVigente`), nunca una anulada.
+ */
+export async function buscarFilaPorNumero(
+  admin: SupabaseClient,
+  eventoId: string,
+  numero: string,
+): Promise<Record<string, unknown> | null> {
+  const ref = normalizarReferencia(numero)
+  const m = ref.match(/^(INS|IN)(\d+)$/)
+  if (!m) return null
+  // IN1234 se guarda tal cual; INS-0002 lleva guion y ceros: se trae por el
+  // prefijo y se compara normalizado.
+  let q = admin.from('inscripciones_evento_remoto').select('*').eq('evento_id', eventoId).neq('estado', 'anulado')
+  q = m[1] === 'IN' ? q.eq('numero', ref) : q.ilike('numero', 'INS%').like('numero', `%${m[2]}`)
+  const { data, error } = await q.order('created_at', { ascending: false }).limit(10)
+  if (error) throw new Error(`Error buscando la inscripción: ${error.message}`)
+  const filas = ((data ?? []) as Record<string, unknown>[]).filter((f) => normalizarReferencia(f.numero as string) === ref)
+  return elegirVigente(filas)
+}
+
+/**
+ * Lo que ve quien busca su inscripción por la referencia (IN1234) para avisar
+ * el pago. Las referencias son correlativas, así que se puede probar con otra:
+ * se muestra menos que por la cédula —el nombre con la inicial del apellido
+ * ("María P."), sin categoría ni mail— y reemplazar un aviso ya hecho pide la
+ * cédula (lib/evento-declarar-pago.ts).
+ */
+export async function buscarInscripcionPorNumero(
+  admin: SupabaseClient,
+  eventoId: string,
+  numero: string,
+): Promise<InscripcionPrevia | null> {
+  const data = await buscarFilaPorNumero(admin, eventoId, numero)
+  if (!data) return null
+  const previa = await previaDeFila(admin, data)
+  return {
+    ...previa,
+    nombre_mask: nombreCorto((data.nombre as string | null) ?? '', (data.apellido as string | null) ?? ''),
+    categoria_nombre: null,
+    mail_mask: null,
+    referencia_transferencia: null,
+  }
+}
+
+/** "María P.": el primer nombre y la inicial del primer apellido. */
+function nombreCorto(nombre: string, apellido: string): string | null {
+  const n = nombre.trim().split(/\s+/)[0] ?? ''
+  const a = apellido.trim().charAt(0)
+  const t = `${n}${a ? ` ${a.toUpperCase()}.` : ''}`.trim()
+  return t || null
+}
+
+/** Una fila de inscripciones_evento_remoto → lo que muestra el lookup público. */
+async function previaDeFila(admin: SupabaseClient, data: Record<string, unknown>): Promise<InscripcionPrevia> {
   const modalidad = (data.modalidad as InscripcionPrevia['modalidad']) ?? 'reserva'
 
   // La última declaración de pago. `motivo_rechazo` es de 81_: si la columna

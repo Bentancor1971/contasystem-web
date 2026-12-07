@@ -1,6 +1,11 @@
 /**
  * POST /api/eventos/[slug]/pago
- *   body: { documento, referencia, numero? }
+ *   body: { documento?, numero?, referencia }
+ *
+ * La persona se identifica con la cédula o con la referencia de su inscripción
+ * (IN1234, la del mail). Con las dos, entra por la cédula y la referencia
+ * prueba que puede reemplazar un aviso anterior; con sólo la referencia, para
+ * reemplazar hace falta además la cédula (las referencias son correlativas).
  *
  * Endpoint PÚBLICO. Registra la DECLARACIÓN de pago por transferencia de una
  * inscripción ya existente (típicamente una reserva). No confirma nada: deja
@@ -14,7 +19,7 @@
 
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { elegirVigente, loadEventoRemotoBySlug } from '@/lib/eventos'
+import { buscarFilaPorNumero, elegirVigente, loadEventoRemotoBySlug } from '@/lib/eventos'
 import { hashDocumento, normalizeDocumento } from '@/lib/documento'
 import { LIMITES, permitido, RESPUESTA_429 } from '@/lib/rate-limit'
 import { declararPagoInscripcion, MAX_REF_PAGO } from '@/lib/evento-declarar-pago'
@@ -66,8 +71,10 @@ export async function POST(
     const referencia = str(body.referencia)
     const numeroDeclarado = str(body.numero)
 
-    if (normalizeDocumento(documento).length < 6) {
-      return NextResponse.json({ error: 'Ingresá una cédula válida' }, { status: 400 })
+    // Sin cédula, por la referencia del mail.
+    const porNumero = !documento && !!numeroDeclarado
+    if (!porNumero && normalizeDocumento(documento).length < 6) {
+      return NextResponse.json({ error: 'Ingresá una cédula válida o la referencia de tu inscripción' }, { status: 400 })
     }
     if (!referencia) {
       return NextResponse.json(
@@ -102,6 +109,26 @@ export async function POST(
       return NextResponse.json({ error: 'Evento no encontrado' }, { status: 404 })
     }
 
+    if (porNumero) {
+      let fila: Record<string, unknown> | null
+      try {
+        fila = await buscarFilaPorNumero(admin, evento.id, numeroDeclarado)
+      } catch (e) {
+        console.error('[pago] error buscando por referencia:', e)
+        return NextResponse.json(
+          { error: 'No se pudo buscar tu inscripción. Reintentá en unos segundos.' },
+          { status: 503 },
+        )
+      }
+      if (!fila) {
+        return NextResponse.json(
+          { error: 'No encontramos una inscripción con esa referencia en este evento' },
+          { status: 404 },
+        )
+      }
+      return await declararPagoInscripcion(admin, { evento, insc: fila, referencia, porLink: false, identificadoPor: 'numero' })
+    }
+
     const documentoHash = hashDocumento(documento)
     const { data: filasInsc, error: inscErr } = await admin
       .from('inscripciones_evento_remoto')
@@ -130,7 +157,7 @@ export async function POST(
       )
     }
 
-    return await declararPagoInscripcion(admin, { evento, insc, referencia, porLink: false, numeroDeclarado })
+    return await declararPagoInscripcion(admin, { evento, insc, referencia, porLink: false, numeroDeclarado, identificadoPor: 'cedula' })
   } catch (err) {
     console.error('[POST /api/eventos/[slug]/pago] error:', err)
     return NextResponse.json(

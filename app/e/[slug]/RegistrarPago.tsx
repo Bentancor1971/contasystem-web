@@ -9,9 +9,12 @@
  * acuse por mail al guardar (a la casilla de la inscripción, no a una elegida acá).
  *
  * Dos entradas, un mismo componente:
- *   • Como MODALIDAD ("vengo sólo a registrar mi pago"): pide la cédula, la
- *     verifica contra el lookup y muestra el registro encontrado (con el nombre
- *     ENMASCARADO, igual que al inscribirse) antes de pedir la referencia.
+ *   • Como MODALIDAD ("vengo sólo a registrar mi pago"): pide la cédula o la
+ *     referencia del mail (IN1234), la verifica (lookup o pago/buscar) y
+ *     muestra el registro encontrado (con el nombre ENMASCARADO; por la
+ *     referencia, sólo "María P.") antes de pedir la referencia del pago.
+ *     Reemplazar un aviso ya hecho pide las dos: la que falta se pide recién
+ *     cuando el server avisa que hay uno (requiere_numero / requiere_cedula).
  *   • Dentro del aviso de "ya tenés una preinscripción" (EventoForm): la cédula
  *     ya se verificó y el registro ya está a la vista, así que sólo pide la
  *     referencia.
@@ -111,31 +114,39 @@ export function RegistrarPago({
   // dato semipúblico). Hasta acá el formulario no lo pedía y quedaba sin salida.
   const [pedirNumero, setPedirNumero] = useState(false)
   const [numeroInscripcion, setNumeroInscripcion] = useState('')
+  // Como modalidad, la persona se identifica con la cédula o con la referencia
+  // del mail (IN1234). Por la referencia, reemplazar un aviso ya hecho pide
+  // además la cédula: las referencias son correlativas.
+  const [por, setPor] = useState<'cedula' | 'numero'>('cedula')
+  const [codigo, setCodigo] = useState('')
+  const [pedirCedula, setPedirCedula] = useState(false)
+  const [cedulaExtra, setCedulaExtra] = useState('')
 
   const doc = (documentoFijo ?? documento).trim()
+  const porNumero = !cedulaDada && por === 'numero'
   // Sin cédula dada hay que verificarla primero: la referencia recién se pide
   // cuando sabemos que hay un registro con un pago pendiente.
   const puedeIngresarReferencia = cedulaDada || (previa != null && tienePagoParaDeclarar(previa))
 
   async function verificar() {
-    if (documento.replace(/[\s.\-]/g, '').length < 6) {
-      toast.error('Ingresá una cédula válida')
+    if (porNumero ? !codigo.trim() : documento.replace(/[\s.\-]/g, '').length < 6) {
+      toast.error(porNumero ? 'Ingresá la referencia de tu inscripción' : 'Ingresá una cédula válida')
       return
     }
     setVerificando(true)
     try {
-      const res = await fetch(`/api/eventos/${slug}/lookup`, {
+      const res = await fetch(porNumero ? `/api/eventos/${slug}/pago/buscar` : `/api/eventos/${slug}/lookup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documento: documento.trim() }),
+        body: JSON.stringify(porNumero ? { numero: codigo.trim() } : { documento: documento.trim() }),
       })
-      const data = (await res.json()) as ResolucionPublica & { error?: string }
+      const data = (await res.json()) as Pick<ResolucionPublica, 'inscripcion_previa'> & { error?: string }
       if (!res.ok) {
         toast.error(data.error ?? 'No se pudo verificar')
         return
       }
       if (!data.inscripcion_previa) {
-        toast.error('No encontramos una inscripción con esa cédula en este evento')
+        toast.error(`No encontramos una inscripción con esa ${porNumero ? 'referencia' : 'cédula'} en este evento`)
         return
       }
       setPrevia(data.inscripcion_previa)
@@ -158,15 +169,26 @@ export function RegistrarPago({
       const res = await fetch(`/api/eventos/${slug}/pago`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          documento: doc,
-          referencia: referencia.trim(),
-          ...(pedirNumero && numeroInscripcion.trim() ? { numero: numeroInscripcion.trim() } : {}),
-        }),
+        body: JSON.stringify(
+          porNumero
+            ? {
+                // Con la cédula también (para reemplazar), el server entra por
+                // la cédula y compara la referencia.
+                numero: codigo.trim(),
+                referencia: referencia.trim(),
+                ...(pedirCedula && cedulaExtra.trim() ? { documento: cedulaExtra.trim() } : {}),
+              }
+            : {
+                documento: doc,
+                referencia: referencia.trim(),
+                ...(pedirNumero && numeroInscripcion.trim() ? { numero: numeroInscripcion.trim() } : {}),
+              },
+        ),
       })
       const data = await res.json()
       if (!res.ok) {
         if (data.requiere_numero) setPedirNumero(true)
+        if (data.requiere_cedula) setPedirCedula(true)
         toast.error(data.error ?? 'No se pudo registrar el pago')
         return
       }
@@ -282,6 +304,27 @@ export function RegistrarPago({
           </p>
         </div>
       )}
+      {pedirCedula && (
+        <div>
+          <label htmlFor="pago-cedula-extra" className="label-mono block mb-1">
+            Cédula *
+          </label>
+          <input
+            id="pago-cedula-extra"
+            inputMode="numeric"
+            className="field"
+            placeholder="1.234.567-2"
+            value={cedulaExtra}
+            onChange={(e) => setCedulaExtra(e.target.value)}
+            maxLength={20}
+            disabled={enviando}
+          />
+          <p className="text-[12px] text-ink-3 mt-1">
+            Ya tenés una transferencia declarada sin verificar. Con tu cédula la reemplazamos por
+            esta (por ejemplo, si la referencia estaba mal).
+          </p>
+        </div>
+      )}
       <button type="submit" className="btn-primary w-full" disabled={enviando}>
         {enviando ? <Loader2 className="animate-spin" size={16} /> : <Landmark size={16} />}
         {enviando ? 'Registrando…' : 'Registrar pago'}
@@ -321,25 +364,53 @@ export function RegistrarPago({
       <div>
         <p className="font-medium">Registrar mi pago</p>
         <p className="text-ink-2 text-sm mt-1">
-          Si ya te preinscribiste y transferiste, verificá tu cédula y dejanos la referencia para
-          que la organización pueda confirmar tu inscripción.
+          Si ya te preinscribiste y transferiste, buscá tu inscripción con tu cédula o con la
+          referencia del mail (por ejemplo IN1234) y dejanos el comprobante para que la
+          organización pueda confirmarla.
         </p>
       </div>
 
       <div>
-        <label htmlFor="pago-documento" className="label-mono block mb-1">Cédula</label>
+        <div className="flex flex-wrap gap-2 mb-3" role="radiogroup" aria-label="Buscar mi inscripción con">
+          {([['cedula', 'Con mi cédula'], ['numero', 'Con la referencia del mail']] as const).map(([v, t]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={por === v}
+              className={por === v ? 'btn-secondary' : 'btn-ghost'}
+              onClick={() => {
+                setPor(v)
+                // Otra forma de buscar = otro registro: se cierra el paso 2.
+                setPrevia(null)
+                setReferencia('')
+                setPedirNumero(false)
+                setPedirCedula(false)
+              }}
+              disabled={verificando || enviando}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        <label htmlFor="pago-documento" className="label-mono block mb-1">
+          {porNumero ? 'Referencia de tu inscripción' : 'Cédula'}
+        </label>
         <div className="flex items-end gap-3">
           <input
             id="pago-documento"
-            inputMode="numeric"
+            inputMode={porNumero ? 'text' : 'numeric'}
             className="field"
-            placeholder="1.234.567-2"
-            value={documento}
+            placeholder={porNumero ? 'IN1234' : '1.234.567-2'}
+            value={porNumero ? codigo : documento}
             onChange={(e) => {
-              setDocumento(e.target.value)
-              // Otra cédula = otro registro: se cierra el paso 2.
+              if (porNumero) setCodigo(e.target.value)
+              else setDocumento(e.target.value)
+              // Otra cédula o referencia = otro registro: se cierra el paso 2.
               setPrevia(null)
               setReferencia('')
+              setPedirNumero(false)
+              setPedirCedula(false)
             }}
             // U2: mismo criterio que en EventoForm — Enter dispara "Verificar".
             onKeyDown={(e) => {
