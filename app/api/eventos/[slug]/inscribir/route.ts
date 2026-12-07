@@ -420,15 +420,17 @@ export async function POST(
     // plan del evento. Se toma la cantidad pedida (la misma en todos) y se
     // aplica a cada concepto que entra, aunque el pedido no lo nombre.
     const modoTotal = esModoTotal(conceptos)
-    const nTotal = modoTotal
+    // 1 cuota no se ofrece donde hay contado (07/12): si llega, es contado.
+    const nTotalPedido = modoTotal
       ? Math.max(0, ...conceptos.filter((c) => c.plan_total).map((c) => planesPedidos[c.id] ?? 0))
       : 0
+    const nTotal = nTotalPedido >= 2 ? nTotalPedido : 0
     /** Cuotas efectivas de un concepto: lo pedido (hasta el máximo); sólo en cuotas sin pedir = el máximo. */
     const cuotasDe = (c: (typeof conceptos)[number] | undefined): number => {
       if (!c || aDefinirEv || !c.permite_financiado || !c.plan) return 0
       if (modoTotal) return c.plan_total ? Math.min(nTotal, c.plan.cuotas_max) : 0
       const pedido = planesPedidos[c.id] ?? 0
-      if (pedido >= 1) return Math.min(pedido, c.plan.cuotas_max)
+      if (pedido >= 2 || (pedido === 1 && !c.permite_contado)) return Math.min(pedido, c.plan.cuotas_max)
       return c.permite_contado ? 0 : c.plan.cuotas_max
     }
     const planesFinal: Record<string, number> = {}
@@ -493,7 +495,9 @@ export async function POST(
       const max = ref?.plan ? cuotasPosibles(ref.plan, financiado, ref.cuota_minima) : nTotal
       if (nTotal > max) {
         return NextResponse.json(
-          { error: `Con la cuota mínima del evento, lo que elegiste se puede pagar en hasta ${max} ${max === 1 ? 'cuota' : 'cuotas'}.` },
+          { error: max < 2
+            ? 'Con la cuota mínima del evento, lo que elegiste se paga al contado.'
+            : `Con la cuota mínima del evento, lo que elegiste se puede pagar en hasta ${max} cuotas.` },
           { status: 400 },
         )
       }

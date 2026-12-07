@@ -17,7 +17,7 @@ import {
   Bus, Car, Plane, Hotel, BedDouble, Utensils, Coffee, Shirt, BookOpen, FileText, GraduationCap,
   Laptop, Ticket, Gift, Package, Camera, Music, Mic, Award, Trophy, Star, Heart, Sparkles, Users,
 } from 'lucide-react'
-import { generarCronograma, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { generarCronograma, opcionesDeCuotas, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
 import { BarraCupo } from './BarraCupo'
 
 /** El mismo catálogo de 24 íconos que el desktop (src/lib/conceptos-catalogo.ts). */
@@ -185,8 +185,8 @@ export function FormaDePagoTotal({ lineas, n, maxN, onChange, fmt, fechaBase, so
           <span className="font-medium">Total</span>
           <select className="field w-auto" value={n} onChange={(e) => onChange(Number(e.target.value))} aria-label="Forma de pago del total">
             <option value={0}>Contado · {fmt(contado)}</option>
-            {Array.from({ length: max }, (_, i) => (
-              <option key={i + 1} value={i + 1}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`} · {fmt(enCuotas)}</option>
+            {opcionesDeCuotas(max, true).map((k) => (
+              <option key={k} value={k}>{k} cuotas · {fmt(enCuotas)}</option>
             ))}
           </select>
         </div>
@@ -201,7 +201,11 @@ export function FormaDePagoTotal({ lineas, n, maxN, onChange, fmt, fechaBase, so
           </ul>
         )}
         {plan && max < plan.cuotas_max && (
-          <p className="text-[12px] text-ink-3">Por la cuota mínima del evento, con lo que elegiste se puede hasta {max} {max === 1 ? 'cuota' : 'cuotas'}.</p>
+          <p className="text-[12px] text-ink-3">
+            {max < 2
+              ? 'Por la cuota mínima del evento, lo que elegiste se paga al contado.'
+              : `Por la cuota mínima del evento, con lo que elegiste se puede hasta ${max} cuotas.`}
+          </p>
         )}
       </div>
       {soloContado.length > 0 && (
@@ -257,8 +261,8 @@ export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase, soloCont
                 aria-label={`Forma de pago de ${nombre}`}
               >
                 {c.permite_contado && <option value={0}>Contado · {fmt(contado)}</option>}
-                {Array.from({ length: max }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`} · {fmt(enCuotas)}</option>
+                {opcionesDeCuotas(max, c.permite_contado).map((k) => (
+                  <option key={k} value={k}>{k === 1 ? '1 cuota' : `${k} cuotas`} · {fmt(enCuotas)}</option>
                 ))}
               </select>
             </div>

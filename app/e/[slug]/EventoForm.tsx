@@ -651,10 +651,13 @@ export function EventoForm({
   // limitada por la cuota mínima (T6, maxCuotasTotal, más abajo).
   const modoTotal = esModoTotal(conceptos)
   const nTotalPedido = cuotasSel[CUOTAS_TOTAL] ?? 0
+  // 1 cuota no se ofrece donde hay contado (07/12): si el tope de la cuota
+  // mínima la deja en 1, es contado.
+  const sinUnaCuota = (n: number) => (n < 2 ? 0 : n)
   const cuotasDe = (c: ConceptoPublico | undefined): number =>
     !puedeCuotas(c) ? 0
       // Con el tope de la cuota mínima: si cambia lo elegido y baja el máximo, no queda pedido de más.
-      : modoTotal ? (c.plan_total ? Math.min(nTotalPedido, maxCuotasTotal) : 0)
+      : modoTotal ? (c.plan_total ? sinUnaCuota(Math.min(nTotalPedido, maxCuotasTotal)) : 0)
       : (cuotasSel[c.id] ?? (c.permite_contado ? 0 : c.plan!.cuotas_max))
   const conClave = (k: string) => conceptos.find((c) => c.clave === k)
   const cgConcepto = conClave('costo_general')
@@ -2017,7 +2020,7 @@ export function EventoForm({
           {modoTotal && (
             <FormaDePagoTotal
               lineas={lineasCuotas}
-              n={Math.min(nTotalPedido, maxCuotasTotal)}
+              n={sinUnaCuota(Math.min(nTotalPedido, maxCuotasTotal))}
               maxN={maxCuotasTotal}
               onChange={(n) => setCuotasSel({ [CUOTAS_TOTAL]: n })}
               fmt={(n) => fmt(n)}

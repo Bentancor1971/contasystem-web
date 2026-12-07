@@ -9,7 +9,7 @@
  */
 import { useRef, useState } from 'react'
 import { Loader2, Lock, Upload } from 'lucide-react'
-import { generarCronograma, hoyUruguay } from '@/lib/eventos-conceptos'
+import { generarCronograma, hoyUruguay, opcionesDeCuotas } from '@/lib/eventos-conceptos'
 import {
   FORMA_PAGO, MAX_COMPROBANTE_BYTES, MEDIOS_PAGO, MIMES_COMPROBANTE, mensajeErrorPortal,
   type CuentaValidada, type ErrorPortal,
@@ -367,8 +367,8 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
                   <label className="label-mono block mb-1" htmlFor={`fp-${clave}`}>{f.nombre}</label>
                   <select id={`fp-${clave}`} className="field" value={n} onChange={(e) => setFormaSel({ ...formaSel, [clave]: Number(e.target.value) })}>
                     <option value={0}>Contado{f.actual === 0 ? ' (actual)' : ''}</option>
-                    {Array.from({ length: Math.max(f.cuotas_max, f.actual) }, (_, i) => (
-                      <option key={i + 1} value={i + 1} disabled={i + 1 > f.cuotas_max}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`}{f.actual === i + 1 ? ' (actual)' : ''}</option>
+                    {opcionesDeCuotas(Math.max(f.cuotas_max, f.actual), true, f.actual).map((k) => (
+                      <option key={k} value={k} disabled={k > f.cuotas_max || (k === 1 && f.actual !== 1)}>{k === 1 ? '1 cuota' : `${k} cuotas`}{f.actual === k ? ' (actual)' : ''}</option>
                     ))}
                   </select>
                 </div>
@@ -417,7 +417,7 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
                 <div><label className="label-mono block mb-1" htmlFor="cuo">Forma de pago</label>
                   <select id="cuo" className="field" value={agregarCuotas} onChange={(e) => setAgregarCuotas(Number(e.target.value))}>
                     {ofrecible.concepto.permite_contado && <option value={0}>Contado</option>}
-                    {Array.from({ length: ofrecible.concepto.plan.cuotas_max }, (_, i) => <option key={i + 1} value={i + 1}>{i === 0 ? '1 cuota' : `${i + 1} cuotas`}</option>)}
+                    {opcionesDeCuotas(ofrecible.concepto.plan.cuotas_max, ofrecible.concepto.permite_contado).map((k) => <option key={k} value={k}>{k === 1 ? '1 cuota' : `${k} cuotas`}</option>)}
                   </select></div>
               )}
             </div>

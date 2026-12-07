@@ -30,7 +30,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     const conceptoId = typeof p.body.concepto_id === 'string' && p.body.concepto_id ? p.body.concepto_id : null
     const fila = (r.cuenta.forma_pago ?? []).find(f => (f.concepto_id ?? null) === conceptoId)
     if (!fila) return NextResponse.json({ error: 'sin_forma_pago' }, { headers: SIN_CACHE })
-    const cuotas = Math.max(0, Math.min(fila.cuotas_max, Math.floor(Number(p.body.cuotas) || 0)))
+    // 1 cuota no se ofrece (07/12: sería el contado con recargo): si llega, es contado.
+    const pedidas = Math.max(0, Math.min(fila.cuotas_max, Math.floor(Number(p.body.cuotas) || 0)))
+    const cuotas = pedidas === 1 ? 0 : pedidas
     if (cuotas === fila.actual) return NextResponse.json({ error: 'sin_cambio' }, { headers: SIN_CACHE })
     const a = await registrarAgregado(admin, p.token, p.factor, {
       concepto_id: conceptoId ? `${FORMA_PAGO}:${conceptoId}` : FORMA_PAGO,

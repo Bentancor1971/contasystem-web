@@ -229,8 +229,32 @@ function fechasDelPlan(plan: PlanCuotas): (string | null)[] {
 export interface CuotaPropuesta { numero: number; importe: number; vencimiento: string | null }
 
 /**
+ * Reparte `total` según `pesos`: cada parte sin decimales (para abajo) y lo que
+ * falta, a la primera (misma regla que el desktop, `repartirEntero`).
+ */
+function repartirEntero(total: number, pesos: number[]): number[] {
+  const suma = pesos.reduce((s, x) => s + x, 0) || 1
+  const partes = pesos.map(w => Math.max(0, Math.floor(total * w / suma + 1e-9)))
+  partes[0] = r2(partes[0] + (total - partes.reduce((s, x) => s + x, 0)))
+  return partes
+}
+
+/**
+ * Las opciones de cuotas de un selector: de 1 a `max`, salvo la de 1 cuota
+ * cuando se puede pagar al contado (sería el contado con recargo). La que ya
+ * tiene la inscripción (`actual`) se mantiene aunque quede afuera.
+ */
+export function opcionesDeCuotas(max: number, permiteContado: boolean, actual?: number | null): number[] {
+  const desde = permiteContado ? 2 : 1
+  const out = Array.from({ length: Math.max(0, Math.max(1, max) - desde + 1) }, (_, i) => desde + i)
+  if (actual && actual > 0 && !out.includes(actual)) out.push(actual)
+  return out.sort((a, b) => a - b)
+}
+
+/**
  * `total` en `n` cuotas: proporciones del plan (o partes iguales), lo que no se
- * toma va a la última elegida, el redondeo a la primera, y las cuotas ya
+ * toma va a la última elegida, cuotas sin decimales con el redondeo en la
+ * primera, y las cuotas ya
  * vencidas a `fechaBase` se suman a la primera que no venció (D2).
  */
 /** ¿El evento financia sobre el total? Lo dice cualquier concepto que entra al plan único. */
@@ -272,8 +296,7 @@ export function generarCronograma(plan: PlanCuotas, n: number, total: number, fe
   const props = todas.slice(0, n)
   props[n - 1] += todas.slice(n).reduce((s, x) => s + x, 0)
   const fechas = fechasDelPlan(plan).slice(0, n)
-  const importes = props.map(x => r2(total * x / 100))
-  importes[0] = r2(importes[0] + (total - importes.reduce((s, x) => s + x, 0)))
+  const importes = repartirEntero(total, props)
   let cuotas: CuotaPropuesta[] = importes.map((importe, i) => ({ numero: i + 1, importe, vencimiento: fechas[i] }))
   const base = fechaBase.slice(0, 10)
   const vencida = (c: CuotaPropuesta) => !!c.vencimiento && c.vencimiento < base

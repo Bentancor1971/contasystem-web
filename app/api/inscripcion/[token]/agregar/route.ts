@@ -34,7 +34,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     const cantidad = c.admite_cantidad ? Math.max(1, Math.min(c.cantidad_max ?? 99, Math.floor(Number(p.body.cantidad) || 1))) : 1
     const pedidas = Math.floor(Number(p.body.cuotas) || 0)
     const cuotas = c.permite_financiado && c.plan
-      ? (pedidas >= 1 ? Math.min(pedidas, c.plan.cuotas_max) : (c.permite_contado ? 0 : c.plan.cuotas_max))
+      // 1 cuota no se ofrece donde hay contado (07/12): si llega, es contado.
+      ? (pedidas >= 2 || (pedidas === 1 && !c.permite_contado) ? Math.min(pedidas, c.plan.cuotas_max) : (c.permite_contado ? 0 : c.plan.cuotas_max))
       : 0
     const unitario = cuotas > 0 ? (o.en_cuotas ?? o.contado) : o.contado
     if (unitario == null) return NextResponse.json({ error: 'sin_precio' }, { headers: SIN_CACHE })
