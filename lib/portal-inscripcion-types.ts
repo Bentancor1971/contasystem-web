@@ -35,6 +35,8 @@ export interface CuentaInscripcion {
   items: ItemCuenta[]
   pagos: { fecha: string; importe: number; medio: string | null }[]
   datos_deposito: string | null
+  /** Referencia para el concepto del depósito (IN1234). Ausente en cuentas subidas antes. */
+  referencia?: string | null
   puede_declarar: boolean
   puede_agregar: boolean
   /**

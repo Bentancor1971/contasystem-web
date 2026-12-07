@@ -142,7 +142,7 @@ export async function POST(req: Request) {
         nombre: (p.nombre ?? '').trim() || 'María',
         apellido: (p.apellido ?? '').trim() || 'Pérez',
         inscripcion: {
-          numero: p.numero ?? 'INS-0001',
+          numero: p.numero ?? 'IN1001',
           categoria_nombre: p.categoria_nombre ?? null,
           tipo_participante: tipo,
           importe: Number(p.importe ?? 0),

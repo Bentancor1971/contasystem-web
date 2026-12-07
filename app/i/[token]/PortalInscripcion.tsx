@@ -297,6 +297,13 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
           {cuenta.datos_deposito && (
             <div className="rounded-lg bg-paper-2 p-3 text-sm whitespace-pre-line">{cuenta.datos_deposito}</div>
           )}
+          {/* Pago por depósito: la misma referencia en cada depósito. */}
+          {cuenta.datos_deposito && cuenta.referencia && (
+            <p className="text-sm text-ink-2">
+              En el concepto del depósito escribí tu referencia{' '}
+              <strong className="font-mono text-amber-deep">{cuenta.referencia}</strong>: así identificamos tu pago.
+            </p>
+          )}
           {impagas.length > 0 && (
             <div className="space-y-1">
               <p className="text-sm text-ink-2">¿Qué cuotas pagás? (si no marcás ninguna, se aplica a lo que vence primero)</p>

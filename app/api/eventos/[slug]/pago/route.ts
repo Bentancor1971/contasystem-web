@@ -19,6 +19,7 @@ import { enviarAcuseInscripcion } from '@/lib/evento-acuse'
 import { hashDocumento, normalizeDocumento } from '@/lib/documento'
 import { LIMITES, permitido, RESPUESTA_429 } from '@/lib/rate-limit'
 import type { EstadoInscripcionRemota, ModalidadInscripcion } from '@/lib/eventos-types'
+import { normalizarReferencia } from '@/lib/eventos-types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -27,7 +28,7 @@ interface Body {
   documento?: unknown
   referencia?: unknown
   /**
-   * N° de inscripción (INS-xxxx) de SU acuse. Sólo se exige cuando ya hay una
+   * N° de inscripción (IN1234, o INS-xxxx en las de antes de 85_) de SU acuse. Sólo se exige cuando ya hay una
    * declaración pendiente para esta inscripción (ver E10 más abajo): la cédula
    * sola es un dato semipúblico y no alcanza para probar que quien pide el
    * cambio es la misma persona.
@@ -179,7 +180,7 @@ export async function POST(
         // (viene en su acuse/mail) — la cédula sola es un dato semipúblico y
         // cualquiera que la supiera podía hasta ahora borrar la referencia real
         // con una inventada.
-        if (!insc.numero || numeroDeclarado !== insc.numero) {
+        if (!insc.numero || normalizarReferencia(numeroDeclarado) !== normalizarReferencia(insc.numero as string)) {
           // `requiere_numero` le dice al formulario que pida el número: antes no
           // lo pedía y la persona quedaba sin salida (revisión 27/11, §2.3).
           return NextResponse.json(

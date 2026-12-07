@@ -94,6 +94,18 @@ export function datosDepositoDe(
 }
 
 /**
+ * Referencia de inscripción lista para comparar (85_, docs/eventos-pago-por-
+ * deposito-propuesta.md D2): sin espacios, guiones ni ceros a la izquierda, en
+ * mayúsculas. "in-01234" y "IN 1234" son IN1234; "INS-0012" es INS12. La gente
+ * la copia de un mail y la escribe en un banco: no se le exige el formato exacto.
+ */
+export function normalizarReferencia(s: string | null | undefined): string {
+  const t = String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const m = t.match(/^(INS|IN)0*(\d+)$/)
+  return m ? m[1] + m[2] : t
+}
+
+/**
  * Quién puede inscribirse al evento. La define el DESKTOP (ver
  * docs/supabase/evento_registro_permitido.sql); la web sólo la hace cumplir.
  *
