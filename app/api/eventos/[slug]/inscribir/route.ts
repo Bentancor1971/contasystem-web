@@ -867,6 +867,8 @@ export async function POST(
             estado: estadoInicial,
             referencia_transferencia: referencia || null,
             numero_sorteo: numeroSorteo,
+            // 86_: la RPC devuelve la fila entera, con el código del link único.
+            token_pago: (inserted.token_pago as string | null) ?? null,
           },
           cambios,
           origen,

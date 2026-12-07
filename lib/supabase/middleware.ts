@@ -42,6 +42,12 @@ const PUBLIC_PATHS = [
   // tiene usuario del sistema, así que un redirect a /login la dejaría afuera.
   '/mesa',
   '/api/mesa/',
+  // Link personal de la inscripción a un evento (/i/, 84_) y link único del
+  // mail para avisar el pago (/d/, 86_). Los dos llegan por mail a gente sin
+  // usuario: sin esto, abrirlos llevaba al login.
+  '/i/',
+  '/api/inscripcion/',
+  '/d/',
 ]
 
 // Rutas realmente SIN sesión (inscripción / certificados públicos): acá nunca
@@ -66,6 +72,9 @@ const PUBLIC_SIN_SESION = [
   '/api/ficha/',
   '/s/',
   '/api/sorteo/',
+  '/i/',
+  '/api/inscripcion/',
+  '/d/',
 ]
 
 /**
@@ -103,6 +112,9 @@ const SIN_CACHE = [
   '/api/ficha/',
   '/s/',
   '/api/sorteo/',
+  '/i/',
+  '/api/inscripcion/',
+  '/d/',
 ]
 
 // Auto-login SÓLO en desarrollo: con estas credenciales seteadas, el middleware

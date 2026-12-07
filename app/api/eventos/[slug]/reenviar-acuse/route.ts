@@ -128,6 +128,7 @@ export async function POST(
         // lo expone a propósito (ver InscripcionPrevia), y acá el destino es el
         // mail guardado en la inscripción, no uno que elija quien pide la copia.
         numero_sorteo: ins.numero_sorteo == null ? null : Number(ins.numero_sorteo),
+        token_pago: (ins.token_pago as string | null) ?? null,
       },
       // El reenvío es una copia del comprobante: no propone cambios de ficha.
       cambios: [],

@@ -27,6 +27,9 @@ const nextConfig: NextConfig = {
       { source: "/f/:path*", headers: SIN_CACHE },
       // La confirmación del cupo: el estado cambia con la respuesta.
       { source: "/s/:path*", headers: SIN_CACHE },
+      // Link personal de la inscripción (estado de cuenta) y link de pago.
+      { source: "/i/:path*", headers: SIN_CACHE },
+      { source: "/d/:path*", headers: SIN_CACHE },
     ];
   },
 };

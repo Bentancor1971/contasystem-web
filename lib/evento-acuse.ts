@@ -69,6 +69,43 @@ export interface InscripcionAcuse {
    * recupera reenviándose esta copia.
    */
   numero_sorteo: number | null
+  /**
+   * Código del link único para avisar el pago (/d/{token}, 86_). Ausente o null
+   * = la base todavía no lo tiene: el mail lleva el link genérico del evento.
+   */
+  token_pago?: string | null
+}
+
+/**
+ * Las cuotas que eligió en la web, con los vencimientos del plan publicado
+ * (vacío si paga de contado). Lo usan el acuse y el link de pago /d/.
+ */
+export function cronogramaDeInscripcion(
+  evento: EventoRemoto,
+  inscripcion: Pick<InscripcionAcuse, 'planes' | 'items' | 'created_at' | 'importe' | 'transporte_importe' | 'alimentacion_importe'>,
+): { concepto: string; numero: number; importe: number; vencimiento: string | null }[] {
+  // Lo que va en cuotas, con los vencimientos del plan publicado. La base
+  // es el día de la inscripción: las cuotas vencidas se suman a la
+  // primera, igual que el desktop al validarla.
+  const planes = inscripcion.planes && typeof inscripcion.planes === 'object' ? inscripcion.planes : {}
+  if (!Object.keys(planes).length) return []
+  const conceptos = normalizarConceptos(evento.conceptos)
+  const base = (inscripcion.created_at || '').slice(0, 10) || hoyUruguay()
+  const items = Array.isArray(inscripcion.items) ? inscripcion.items : []
+  const lista = Object.entries(planes).flatMap(([id, n]) => {
+    const c = conceptos.find(x => x.id === id)
+    if (!c?.plan || !(Number(n) >= 1)) return []
+    const importe = c.clave === 'costo_general' ? Number(inscripcion.importe)
+      : c.clave === 'transporte' ? Number(inscripcion.transporte_importe)
+      : c.clave === 'alimentacion' ? Number(inscripcion.alimentacion_importe)
+      : Number(items.find(it => it.concepto_id === id)?.importe) || 0
+    const nombre = c.clave === 'costo_general' ? 'Inscripción' : c.nombre
+    return generarCronograma(c.plan, Number(n), importe, base).map(q => ({ concepto: nombre, numero: q.numero, importe: q.importe, vencimiento: q.vencimiento }))
+  }).sort((a, b) => (a.vencimiento || '9999').localeCompare(b.vencimiento || '9999'))
+  // Cuotas sobre el total: la persona eligió N cuotas para todo; el mail
+  // las muestra sumadas por vencimiento ("Total · cuota 1").
+  if (esModoTotal(conceptos)) return sumarPorVencimiento(lista).map(q => ({ concepto: 'Total', ...q }))
+  return lista
 }
 
 export interface EnviarAcuseParams {
@@ -279,30 +316,7 @@ export function prepararAcuse(
   const numeroSorteo =
     inscripcion.numero_sorteo == null ? null : formatNumeroSorteo(inscripcion.numero_sorteo, evento)
 
-  const cronograma = (() => {
-    // Lo que va en cuotas, con los vencimientos del plan publicado. La base
-    // es el día de la inscripción: las cuotas vencidas se suman a la
-    // primera, igual que el desktop al validarla.
-    const planes = inscripcion.planes && typeof inscripcion.planes === 'object' ? inscripcion.planes : {}
-    if (!Object.keys(planes).length) return []
-    const conceptos = normalizarConceptos(evento.conceptos)
-    const base = (inscripcion.created_at || '').slice(0, 10) || hoyUruguay()
-    const items = Array.isArray(inscripcion.items) ? inscripcion.items : []
-    const lista = Object.entries(planes).flatMap(([id, n]) => {
-      const c = conceptos.find(x => x.id === id)
-      if (!c?.plan || !(Number(n) >= 1)) return []
-      const importe = c.clave === 'costo_general' ? Number(inscripcion.importe)
-        : c.clave === 'transporte' ? Number(inscripcion.transporte_importe)
-        : c.clave === 'alimentacion' ? Number(inscripcion.alimentacion_importe)
-        : Number(items.find(it => it.concepto_id === id)?.importe) || 0
-      const nombre = c.clave === 'costo_general' ? 'Inscripción' : c.nombre
-      return generarCronograma(c.plan, Number(n), importe, base).map(q => ({ concepto: nombre, numero: q.numero, importe: q.importe, vencimiento: q.vencimiento }))
-    }).sort((a, b) => (a.vencimiento || '9999').localeCompare(b.vencimiento || '9999'))
-    // Cuotas sobre el total: la persona eligió N cuotas para todo; el mail
-    // las muestra sumadas por vencimiento ("Total · cuota 1").
-    if (esModoTotal(conceptos)) return sumarPorVencimiento(lista).map(q => ({ concepto: 'Total', ...q }))
-    return lista
-  })()
+  const cronograma = cronogramaDeInscripcion(evento, inscripcion)
 
   // Plantilla según la modalidad: pago declarado usa la propia (con el aviso de
   // verificación de transferencia); preinscripción usa la suya. Si el campo del
@@ -323,9 +337,11 @@ export function prepararAcuse(
   // pendiente y sólo si el form público lo ofrece (misma condición que
   // EventoForm/RegistrarPago: transferencia habilitada y datos de depósito
   // cargados). En un registro sin costo no hay pago que registrar.
+  // Con 86_ es el link ÚNICO de esta inscripción (/d/): no pide la cédula y,
+  // cuando el desktop crea el link personal /i/, lleva ahí.
   const urlPago =
     !esPago && !registroSinCosto && origen && cfg.permitir_pago_transferencia && datosDeposito
-      ? `${origen}/e/${evento.slug}?pago=1`
+      ? inscripcion.token_pago ? `${origen}/d/${inscripcion.token_pago}` : `${origen}/e/${evento.slug}?pago=1`
       : null
 
   const data: ReciboEventoEmailData = {
