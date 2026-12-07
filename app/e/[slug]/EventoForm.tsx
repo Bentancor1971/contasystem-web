@@ -218,6 +218,8 @@ interface Resultado {
   /** Pidió sorteo pero el rango ya estaba agotado. */
   sorteo_completo: boolean
   total: number
+  /** Lo de contado (total menos lo que va en cuotas). Falta en respuestas viejas. */
+  a_pagar_ahora?: number
   modalidad: ModalidadInscripcion
   /** Cuenta a la que transferir, en la moneda de la inscripción. Ver `datosDepositoDe`. */
   datos_deposito: string | null
@@ -298,6 +300,11 @@ export function EventoForm({
     evento.permitir_pago_realizado &&
     evento.config.permitir_pago_transferencia &&
     !!datosDeposito
+  // Pago por depósito con referencia (docs/eventos-pago-por-deposito-propuesta.md,
+  // D1): con cuenta publicada para la moneda elegida, la preinscripción se
+  // presenta como lo que es —te inscribís y depositás con tu referencia—. Por
+  // dentro sigue siendo la modalidad `reserva`; sin cuenta queda como siempre.
+  const pagoPorDeposito = !registroSinCosto && !aDefinir && !!datosDeposito
   const preinscripcionDisponible = aDefinir
     ? true
     : registroSinCosto
@@ -744,6 +751,12 @@ export function EventoForm({
             <>Registro confirmado para el sorteo de <strong>{evento.nombre}</strong>. Guardá tu número: es el que participa.</>
           ) : registroSinCosto ? (
             <>Te inscribiste a <strong>{evento.nombre}</strong>. Tu registro quedó confirmado; te esperamos.</>
+          ) : resultado.datos_deposito && !aDefinir ? (
+            <>
+              Te inscribiste a <strong>{evento.nombre}</strong>. Para confirmar tu lugar, depositá o
+              transferí a la cuenta de abajo y escribí tu referencia
+              {resultado.numero ? <> <strong>{resultado.numero}</strong></> : null} en el concepto del depósito.
+            </>
           ) : (
             <>Reservaste tu cupo para <strong>{evento.nombre}</strong>. Coordiná el pago {conLaOrganizacion} para confirmar la inscripción.</>
           )}
@@ -868,16 +881,30 @@ export function EventoForm({
         {resultado.modalidad !== 'pago_transferencia' && !registroSinCosto && resultado.datos_deposito && (resultado.total > 0 || aDefinir) && (
           <div className="mt-6 rounded-xl border border-ink bg-paper-2 p-5">
             <p className="flex items-center gap-2 label-mono mb-3">
-              <Landmark size={15} /> Datos para la transferencia
+              <Landmark size={15} /> Cómo pagar
             </p>
             <p className="font-mono text-sm text-ink-1 whitespace-pre-line">
               {resultado.datos_deposito}
             </p>
-            {resultado.numero && (
-              <p className="text-[12px] text-ink-3 mt-3">
-                Indicá la referencia <strong>{resultado.numero}</strong> en la transferencia para
-                que podamos identificar tu pago.
+            {/* Con cuotas lo primero no es el total: lo de contado ahora y la
+                primera cuota en su vencimiento (el mail trae el cronograma). */}
+            {!aDefinir && resultado.a_pagar_ahora != null && resultado.a_pagar_ahora < resultado.total - 0.005 && (
+              <p className="font-mono text-sm text-ink-2 mt-3">
+                {resultado.a_pagar_ahora > 0
+                  ? <>A pagar ahora: <strong>{fmt(resultado.a_pagar_ahora, resultado.moneda_codigo)}</strong>. El resto va en cuotas: te mandamos el cronograma por mail.</>
+                  : 'Todo va en cuotas: la primera se paga en su vencimiento. Te mandamos el cronograma por mail.'}
               </p>
+            )}
+            {resultado.numero && (
+              <div className="mt-4 rounded-lg border-2 border-amber-deep px-4 py-3 text-center">
+                <span className="label-mono block text-ink-3">Tu referencia</span>
+                <span className="block font-mono text-3xl font-semibold text-amber-deep mt-1 tracking-wider">
+                  {resultado.numero}
+                </span>
+                <span className="block text-sm text-ink-2 mt-1">
+                  Escribila en el concepto o la referencia del depósito: así identificamos tu pago.
+                </span>
+              </div>
             )}
           </div>
         )}
@@ -1425,8 +1452,10 @@ export function EventoForm({
           opcion(
             () => setModalidadElegida('preinscripcion'),
             <CalendarClock size={22} className="mt-0.5 shrink-0" />,
-            'Preinscripción (pago después)',
-            `Reservás tu cupo ahora y coordinás el pago ${conLaOrganizacionTexto} más adelante.`,
+            pagoPorDeposito ? 'Inscribirme y pagar por depósito' : 'Preinscripción (pago después)',
+            pagoPorDeposito
+              ? 'Te inscribís ahora y te mandamos por mail la cuenta de la organización y tu referencia de inscripción, para escribirla en el depósito.'
+              : `Reservás tu cupo ahora y coordinás el pago ${conLaOrganizacionTexto} más adelante.`,
           )}
         {/* No inscribe: declara la transferencia de una preinscripción ya hecha. */}
         {registrarPagoDisponible &&
@@ -1489,7 +1518,9 @@ export function EventoForm({
             ? 'Ya realicé el pago'
             : registroSinCosto
               ? 'Registro'
-              : 'Preinscripción (pago después)'}
+              : pagoPorDeposito
+                ? 'Inscribirme y pagar por depósito'
+                : 'Preinscripción (pago después)'}
         </span>
         {/* Hay pantalla de elección a la que volver (no se auto-eligió una única opción). */}
         {modalidadUnica == null && (
@@ -2201,10 +2232,15 @@ export function EventoForm({
               {enviando ? <Loader2 className="animate-spin" size={16} /> : <Ticket size={16} />}
               {enviando
                 ? 'Registrando…'
-                : registroSinCosto
+                : registroSinCosto || pagoPorDeposito
                   ? 'Confirmar inscripción'
                   : 'Confirmar preinscripción'}
             </button>
+          )}
+          {!esPagoRealizado && pagoPorDeposito && (
+            <p className="text-[12px] text-ink-3 text-center -mt-1">
+              Al confirmar te mostramos la cuenta y tu referencia, y te las mandamos por mail.
+            </p>
           )}
 
           <div className="text-center">

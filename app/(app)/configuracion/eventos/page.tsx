@@ -747,6 +747,11 @@ export default function ConfiguracionEventosPage() {
                     />
                     <p className="mt-2 text-[11px] font-mono text-ink-3">
                       Variables: {'{nombre}'} {'{evento}'} {'{numero}'} {'{numero_sorteo}'} {'{total}'}
+                      {' '}{'{referencia}'} {'{datos_deposito}'} {'{importe_a_pagar}'}
+                    </p>
+                    <p className="mt-1 text-[11px] text-ink-3">
+                      Si la plantilla no usa {'{datos_deposito}'}, al final se agrega solo el
+                      recuadro «Cómo pagar» con la cuenta, el importe y la referencia.
                     </p>
                   </div>
                 </div>
@@ -798,6 +803,7 @@ export default function ConfiguracionEventosPage() {
                     />
                     <p className="mt-2 text-[11px] font-mono text-ink-3">
                       Variables: {'{nombre}'} {'{evento}'} {'{numero}'} {'{numero_sorteo}'} {'{total}'}
+                      {' '}{'{referencia}'} {'{datos_deposito}'}
                     </p>
                   </div>
                 </div>

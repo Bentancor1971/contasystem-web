@@ -171,6 +171,134 @@ function formatImporte(n: number, moneda: string): string {
   return `${moneda} ${n.toLocaleString('es-UY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+function fechaCorta(iso: string | null): string {
+  return iso ? iso.slice(0, 10).split('-').reverse().join('/') : ''
+}
+
+/**
+ * Lo primero que tiene que depositar (docs/eventos-pago-por-deposito-propuesta.md
+ * fase 1): lo de contado ahora y, si hay cuotas, la primera —todas las del primer
+ * vencimiento juntas, que es como las muestra el cronograma—. Sin cronograma
+ * todo es "ahora". Es el importe de `{importe_a_pagar}` en las plantillas propias.
+ */
+export function primerPago(
+  total: number,
+  cronograma: { numero: number; importe: number; vencimiento: string | null }[] = [],
+): { ahora: number; cuota: { importe: number; vencimiento: string | null } | null } {
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  if (!cronograma.length) return { ahora: r2(total), cuota: null }
+  const financiado = cronograma.reduce((s, q) => s + (Number(q.importe) || 0), 0)
+  const venc = cronograma.map((q) => q.vencimiento).filter((v): v is string => !!v).sort()[0] ?? null
+  const primeras = venc ? cronograma.filter((q) => q.vencimiento === venc) : cronograma.filter((q) => q.numero === 1)
+  return {
+    ahora: r2(Math.max(0, total - financiado)),
+    cuota: { importe: r2(primeras.reduce((s, q) => s + (Number(q.importe) || 0), 0)), vencimiento: venc },
+  }
+}
+
+/**
+ * Lo que tiene que pagar primero, en texto: lo de contado si hay, si no la
+ * primera cuota. '' con precio a definir. Es `{importe_a_pagar}`.
+ */
+export function importeAPagarTexto(d: Pick<ReciboEventoEmailData, 'total' | 'cronograma' | 'monedaCodigo' | 'monedaSimbolo' | 'precioADefinir'>): string {
+  if (d.precioADefinir) return ''
+  const M = d.monedaSimbolo?.trim() || d.monedaCodigo
+  const p = primerPago(d.total, d.cronograma || [])
+  if (p.ahora > 0 || !p.cuota) return formatImporte(p.ahora, M)
+  return `${formatImporte(p.cuota.importe, M)}${p.cuota.vencimiento ? ` (cuota 1, vence el ${fechaCorta(p.cuota.vencimiento)})` : ' (cuota 1)'}`
+}
+
+/**
+ * ¿El mail le pide un pago a esta persona? Preinscripción con algo que pagar,
+ * todavía sin confirmar. Con datos de depósito es el "pago por depósito con
+ * referencia"; sin ellos, la preinscripción de siempre (coordina con la
+ * organización) con el importe y el número.
+ */
+function pidePago(d: ReciboEventoEmailData): boolean {
+  return d.confirmada !== true && d.modalidad !== 'pago_transferencia' && d.registroSinCosto !== true &&
+    !!(d.datosDeposito || d.numero)
+}
+
+/**
+ * Recuadro "Cómo pagar": la cuenta, lo que hay que depositar primero y la
+ * referencia bien grande, con la indicación de escribirla en el depósito. Es lo
+ * que permite conciliar el depósito contra la inscripción desde el extracto.
+ * Lo usa el recibo por defecto y se agrega al final de una plantilla propia que
+ * no lo incluye (ver `comoPagarParaPlantilla`). '' si no hay pago que pedir.
+ */
+function tablaComoPagar(d: ReciboEventoEmailData, C: ReturnType<typeof getColors>): string {
+  if (!pidePago(d)) return ''
+  const M = d.monedaSimbolo?.trim() || d.monedaCodigo
+  const aDefinir = d.precioADefinir === true
+  const cronograma = d.cronograma || []
+  const conCuotas = cronograma.length > 0 && !aDefinir
+  const p = primerPago(d.total, cronograma)
+  const fila = (label: string, valor: string, gris = false) =>
+    `<tr${gris ? ' style="background-color:#fafafa;"' : ''}><td style="padding:10px 16px;font-size:13px;color:#94949b;width:170px;">${label}</td><td style="padding:10px 16px;font-size:15px;color:${C.grayText};font-weight:bold;">${valor}</td></tr>`
+  const importes = aDefinir
+    ? ''
+    : !conCuotas
+      ? fila(d.datosDeposito ? 'Importe a depositar' : 'Importe a pagar', formatImporte(d.total, M), true)
+      : [
+          p.ahora > 0 ? fila('A pagar ahora', formatImporte(p.ahora, M), true) : '',
+          p.cuota ? fila('Primera cuota', `${formatImporte(p.cuota.importe, M)}${p.cuota.vencimiento ? ` <span style="font-weight:normal;font-size:13px;">· vence el ${fechaCorta(p.cuota.vencimiento)}</span>` : ''}`) : '',
+        ].join('')
+  const indicacion = d.datosDeposito
+    ? `Escribila en el <strong>concepto o la referencia del depósito</strong>: así identificamos tu pago.${conCuotas ? ' Usá la misma en cada cuota.' : ''}`
+    : 'Mencionala al coordinar el pago con la organización.'
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:2px solid ${C.primary};border-radius:8px;overflow:hidden;">
+                <tr style="background-color:${C.primary};"><td colspan="2" style="padding:10px 16px;color:${C.white};font-size:15px;font-weight:bold;">Cómo pagar</td></tr>
+                ${d.datosDeposito ? `<tr><td colspan="2" style="padding:12px 16px 2px;font-size:13px;color:#94949b;">Depositá o transferí a esta cuenta:</td></tr>
+                <tr><td colspan="2" style="padding:2px 16px 12px;font-size:14px;color:${C.grayText};line-height:20px;">${escNl(d.datosDeposito)}</td></tr>` : ''}
+                ${importes}
+                ${d.numero ? `<tr><td colspan="2" style="padding:16px;text-align:center;border-top:1px solid ${C.grayLight};">
+                  <p style="margin:0;font-size:12px;color:#94949b;text-transform:uppercase;letter-spacing:1px;">Tu referencia</p>
+                  <p style="margin:6px 0 0;font-size:30px;font-weight:bold;color:${C.accent};font-family:Consolas,Menlo,monospace;letter-spacing:2px;">${esc(d.numero)}</p>
+                  <p style="margin:8px 0 0;font-size:13px;color:${C.grayText};">${indicacion}</p>
+                </td></tr>` : ''}
+              </table>`
+}
+
+/** Las mismas indicaciones de `tablaComoPagar`, en texto plano. */
+function lineasComoPagar(d: ReciboEventoEmailData): string[] {
+  if (!pidePago(d)) return []
+  const M = d.monedaSimbolo?.trim() || d.monedaCodigo
+  const aDefinir = d.precioADefinir === true
+  const cronograma = d.cronograma || []
+  const conCuotas = cronograma.length > 0 && !aDefinir
+  const p = primerPago(d.total, cronograma)
+  const out = ['', 'CÓMO PAGAR']
+  if (d.datosDeposito) out.push('Depositá o transferí a esta cuenta:', d.datosDeposito)
+  if (!aDefinir) {
+    if (!conCuotas) out.push(`${d.datosDeposito ? 'Importe a depositar' : 'Importe a pagar'}: ${formatImporte(d.total, M)}`)
+    else {
+      if (p.ahora > 0) out.push(`A pagar ahora: ${formatImporte(p.ahora, M)}`)
+      if (p.cuota) out.push(`Primera cuota: ${formatImporte(p.cuota.importe, M)}${p.cuota.vencimiento ? ` · vence el ${fechaCorta(p.cuota.vencimiento)}` : ''}`)
+    }
+  }
+  if (d.numero) {
+    out.push(`Tu referencia: ${d.numero}`)
+    out.push(d.datosDeposito
+      ? `Escribila en el concepto o la referencia del depósito: así identificamos tu pago.${conCuotas ? ' Usá la misma en cada cuota.' : ''}`
+      : 'Mencionala al coordinar el pago con la organización.')
+  }
+  if (d.urlPago) out.push('', `Después de depositar, avisanos acá: ${d.urlPago}`)
+  return out
+}
+
+/**
+ * Para una plantilla propia de preinscripción que no trae los datos del pago:
+ * el recuadro "Cómo pagar" listo para pegar al final. Una plantilla propia
+ * reemplaza el cuerpo entero, y sin esto la persona se quedaba sin saber a qué
+ * cuenta depositar ni qué referencia escribir (las plantillas de ejemplo que se
+ * guardaron antes de la fase 1 decían "coordiná el pago"). '' si no hay pago
+ * que pedir.
+ */
+export function comoPagarParaPlantilla(d: ReciboEventoEmailData, branding?: Partial<BrandingConfig>): string {
+  const tabla = tablaComoPagar(d, getColors({ ...DEFAULT_BRANDING, ...branding }))
+  return tabla ? `<div style="margin:20px 0 0;max-width:600px;font-family:Arial,Helvetica,sans-serif;">${tabla}</div>` : ''
+}
+
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 
 function fechaLarga(iso: string | null): string {
@@ -260,10 +388,20 @@ export function renderReciboEventoEmail(
   const registroSinCosto = d.registroSinCosto === true
   const aDefinir = d.precioADefinir === true
   const soloSorteo = d.soloSorteo === true
+  const esTransferencia = d.modalidad === 'pago_transferencia'
+  // Pago por depósito con referencia (docs/eventos-pago-por-deposito-propuesta.md):
+  // preinscripción con cuenta publicada. El saludo ya dice qué hacer, y el
+  // recuadro "Cómo pagar" va arriba de todo.
+  const porDeposito = pidePago(d) && !!d.datosDeposito
+  const conRef = (html: boolean) => d.numero ? ` ${html ? `<strong>${esc(d.numero)}</strong>` : d.numero}` : ''
+  const saludoDeposito = (html: boolean) => aDefinir
+    ? `Tu preinscripción quedó registrada. El costo te lo informa la organización; cuando deposites, escribí tu referencia${conRef(html)} en el concepto del depósito.`
+    : `Tu inscripción quedó registrada. Para confirmar tu lugar, depositá o transferí a la cuenta que figura abajo y escribí tu referencia${conRef(html)} en el concepto del depósito.`
   const saludoPreinscripcion = aDefinir
     ? `Tu preinscripción quedó registrada. El costo te lo informa la organización; cuando hagas un pago, registralo en${d.urlPago ? ':' : ' el formulario de inscripción del evento.'}`
     : `Tu preinscripción quedó registrada. Recuerda realizar el pago correspondiente y registrar el mismo en${d.urlPago ? ':' : ' el formulario de inscripción del evento.'}`
-  const esTransferencia = d.modalidad === 'pago_transferencia'
+  const etiquetaReserva = porDeposito && !aDefinir ? 'Pago por depósito (pendiente)' : 'Preinscripción (pago después)'
+  const comoPagar = tablaComoPagar(d, C)
   // Solo sorteo: la fila de fecha pasa a ser el período de registro (ver
   // `eventoFechaFin`). Sin período cargado se muestra la fecha sola, como siempre.
   const periodoRegistro = soloSorteo ? fechaPeriodo(d.eventoFecha, d.eventoFechaFin ?? null) : ''
@@ -294,9 +432,21 @@ export function renderReciboEventoEmail(
                 ? 'Tu inscripción quedó registrada. No tenés que hacer nada más; te esperamos. Próximamente recibirás confirmación definitiva.'
                 : esTransferencia
                 ? 'Recibimos tu inscripción y tu declaración de pago. Vamos a verificar la transferencia y te enviaremos recibo con la confirmación definitiva.'
+                : porDeposito
+                ? saludoDeposito(true)
                 : saludoPreinscripcion}</p>
             </td>
           </tr>
+
+          ${comoPagar ? `
+          <!-- Cómo pagar: cuenta, importe y referencia para escribir en el
+               depósito (docs/eventos-pago-por-deposito-propuesta.md). Arriba de
+               todo porque es lo único que la persona tiene que hacer. -->
+          <tr>
+            <td style="padding:16px 32px 4px;">
+              ${comoPagar}
+            </td>
+          </tr>` : ''}
 
           ${entrada ? `
           <!-- Entrada al evento: es lo más parecido al recibo formal que la web
@@ -336,7 +486,7 @@ export function renderReciboEventoEmail(
                   </td>
                 </tr>
               </table>
-              <p style="margin:8px 0 0;font-size:12px;color:#94949b;">Si el botón no funciona, copiá este enlace: <a href="${esc(d.urlPago)}" style="color:${C.secondary};">${esc(d.urlPago)}</a></p>
+              <p style="margin:8px 0 0;font-size:12px;color:#94949b;">${porDeposito ? 'Después de depositar, avisanos con este botón para que lo verifiquemos más rápido. ' : ''}Si el botón no funciona, copiá este enlace: <a href="${esc(d.urlPago)}" style="color:${C.secondary};">${esc(d.urlPago)}</a></p>
             </td>
           </tr>` : ''}
 
@@ -381,7 +531,7 @@ export function renderReciboEventoEmail(
                 ${d.llevaTransporte || d.transporteImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Transporte</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}</td></tr>` : ''}
                 ${d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Alimentación</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${d.alimentacionTipo ? esc(d.alimentacionTipo) : 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}</td></tr>` : ''}
                 ${(d.otrosConceptos || []).map(o => `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">${esc(o.nombre)}</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${o.cantidad > 1 ? `${o.cantidad} · ` : ''}${o.opcion ? `${esc(o.opcion)} · ` : ''}${aDefinir ? 'Sí' : o.importe > 0 ? formatImporte(o.importe, M) : 'sin costo'}${o.cuotas && o.cuotas > 0 ? ` · en ${o.cuotas} cuota${o.cuotas === 1 ? '' : 's'}` : ''}</td></tr>`).join('')}
-                <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Modalidad</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : 'Preinscripción (pago después)'}</td></tr>
+                <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Modalidad</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : etiquetaReserva}</td></tr>
                 ${confirmada ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Estado</td><td style="padding:10px 16px;font-size:14px;color:#15803d;font-weight:bold;">Confirmada</td></tr>` : ''}
                 ${confirmada && esTransferencia && d.referenciaDeclarada ? `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Referencia declarada</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.referenciaDeclarada)}</td></tr>` : ''}
                 ${(registroSinCosto || confirmada) && d.numero ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">N.º de inscripción</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.numero)}</td></tr>` : ''}
@@ -398,19 +548,6 @@ export function renderReciboEventoEmail(
                 ${(d.cronograma || []).map((q, i) => `<tr${i % 2 ? ' style="background-color:#fafafa;"' : ''}><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">${esc(q.concepto)} · cuota ${q.numero}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">${q.vencimiento ? esc(q.vencimiento.split('-').reverse().join('/')) : 'sin vencimiento'}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};text-align:right;">${formatImporte(q.importe, M)}</td></tr>`).join('')}
                 <tr><td colspan="3" style="padding:10px 16px;font-size:12px;color:#94949b;">La primera cuota se paga en su vencimiento. Cuando la organización confirme tu inscripción te llega tu link personal, donde registrás los pagos.</td></tr>
               </table>
-            </td>
-          </tr>` : ''}
-
-          ${!confirmada && !esTransferencia && !registroSinCosto && (d.datosDeposito || d.numero) ? `
-          <tr>
-            <td style="padding:0 32px 8px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.primary};border-radius:6px;overflow:hidden;">
-                <tr style="background-color:${C.primary};"><td colspan="2" style="padding:10px 16px;color:${C.white};font-size:14px;font-weight:bold;">Datos para el pago</td></tr>
-                ${d.datosDeposito ? `<tr><td colspan="2" style="padding:12px 16px;font-size:13px;color:${C.grayText};">${escNl(d.datosDeposito)}</td></tr>` : ''}
-                ${aDefinir ? '' : `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;width:180px;">Importe a pagar</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${formatImporte(d.total, M)}</td></tr>`}
-                ${d.numero ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Referencia de inscripción</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.numero)}</td></tr>` : ''}
-              </table>
-              <p style="margin:8px 0 0;font-size:12px;color:#94949b;">Después de transferir, registrá el pago con el botón de arriba para que podamos verificarlo.</p>
             </td>
           </tr>` : ''}
 
@@ -447,12 +584,14 @@ export function renderReciboEventoEmail(
     ? `Inscripción registrada — ${d.eventoNombre}`
     : esTransferencia
     ? `Inscripción con pago declarado — ${d.eventoNombre}`
+    : porDeposito && !aDefinir
+    ? `Inscripción registrada: cómo pagar — ${d.eventoNombre}`
     : `Preinscripción — ${d.eventoNombre}`
 
   const html = baseLayout(d.empresa, contenido, b)
 
   const lineas: string[] = [
-    `${soloSorteo ? 'Registro confirmado para el sorteo' : confirmada ? 'Inscripción confirmada' : registroSinCosto ? 'Inscripción registrada' : esTransferencia ? 'Inscripción con pago declarado' : 'Preinscripción'} — ${d.eventoNombre}`,
+    `${soloSorteo ? 'Registro confirmado para el sorteo' : confirmada ? 'Inscripción confirmada' : registroSinCosto ? 'Inscripción registrada' : esTransferencia ? 'Inscripción con pago declarado' : porDeposito && !aDefinir ? 'Inscripción registrada: cómo pagar' : 'Preinscripción'} — ${d.eventoNombre}`,
     '',
     `Hola ${d.socioNombre},`,
     soloSorteo
@@ -465,6 +604,8 @@ export function renderReciboEventoEmail(
       ? 'Tu inscripción quedó registrada. No tenés que hacer nada más; te esperamos. Próximamente recibirás confirmación definitiva.'
       : esTransferencia
       ? 'Recibimos tu inscripción y tu declaración de pago. Vamos a verificar la transferencia y te enviaremos recibo con la confirmación definitiva.'
+      : porDeposito
+      ? saludoDeposito(false)
       : `${saludoPreinscripcion.replace(/:$/, '')}${d.urlPago ? `:\n${d.urlPago}` : ''}`,
     fecha ? `${fechaEtiqueta}: ${fecha}` : '',
     d.categoriaNombre ? `Categoría: ${d.categoriaNombre} (${d.tipoParticipante === 'socio' ? 'Socio' : 'No socio'})` : '',
@@ -472,11 +613,15 @@ export function renderReciboEventoEmail(
     d.llevaTransporte || d.transporteImporte > 0 ? `Transporte: ${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}` : '',
     d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `Alimentación: ${d.alimentacionTipo || 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}` : '',
     ...(d.otrosConceptos || []).map(o => `${o.nombre}: ${o.cantidad > 1 ? `${o.cantidad} · ` : ''}${o.opcion ? `${o.opcion} · ` : ''}${aDefinir ? 'Sí' : o.importe > 0 ? formatImporte(o.importe, M) : 'sin costo'}${o.cuotas && o.cuotas > 0 ? ` · en ${o.cuotas} cuota${o.cuotas === 1 ? '' : 's'}` : ''}`),
-    `Modalidad: ${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : 'Preinscripción (pago después)'}`,
+    `Modalidad: ${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : etiquetaReserva}`,
     confirmada ? 'Estado: Confirmada' : '',
     registroSinCosto || confirmada ? (d.numero ? `N.º de inscripción: ${d.numero}` : '') : '',
     registroSinCosto ? '' : aDefinir ? 'Costo: lo informa la organización' : `Total: ${formatImporte(d.total, M)}`,
   ].filter(Boolean)
+  // Cómo pagar va arriba, después del saludo, como en el HTML.
+  const pago = lineasComoPagar(d)
+  // (filter(Boolean) ya sacó la línea en blanco: título, "Hola", saludo.)
+  if (pago.length) lineas.splice(3, 0, ...pago, '')
   if ((d.cronograma || []).length && !aDefinir) {
     lineas.push('', 'TUS CUOTAS')
     for (const q of d.cronograma || []) {
@@ -495,13 +640,6 @@ export function renderReciboEventoEmail(
     lineas.push('', 'Pago declarado:', d.datosDeposito)
     if (!aDefinir) lineas.push(`Importe: ${formatImporte(d.total, M)}`)
     if (d.referenciaDeclarada) lineas.push(`Referencia declarada: ${d.referenciaDeclarada}`)
-  }
-  if (!confirmada && !esTransferencia && !registroSinCosto && (d.datosDeposito || d.numero)) {
-    lineas.push('', 'Datos para el pago:')
-    if (d.datosDeposito) lineas.push(d.datosDeposito)
-    if (!aDefinir) lineas.push(`Importe a pagar: ${formatImporte(d.total, M)}`)
-    if (d.numero) lineas.push(`Referencia de inscripción: ${d.numero}`)
-    if (d.urlPago) lineas.push('', `Registrá tu pago acá: ${d.urlPago}`)
   }
   if (d.cambios.length > 0) {
     lineas.push('', 'Actualizamos tus datos:')

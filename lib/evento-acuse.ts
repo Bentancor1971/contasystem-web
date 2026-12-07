@@ -25,6 +25,7 @@ import { sendInscripcionEmail } from '@/lib/mailer'
 import { qrPng } from '@/lib/qr'
 import { aplicarVariables, escapeHtml, sanitizeHtml } from '@/lib/sanitize-html'
 import type { CambioDato, EntradaRecibo, ReciboEventoEmailData } from '@/lib/recibo-evento-email'
+import { importeAPagarTexto } from '@/lib/recibo-evento-email'
 
 /** Datos de la inscripción tal como quedaron guardados (lo que se le comprueba). */
 export interface InscripcionAcuse {
@@ -217,7 +218,7 @@ export async function enviarAcuseInscripcion(
 /** El acuse listo para dibujar: los datos del recibo y, si aplica, la plantilla propia. */
 export interface AcusePreparado {
   data: ReciboEventoEmailData
-  override: { asunto: string | null; html: string | null }
+  override: { asunto: string | null; html: string | null; anexarComoPagar?: boolean }
 }
 
 /**
@@ -278,20 +279,31 @@ export function prepararAcuse(
   const numeroSorteo =
     inscripcion.numero_sorteo == null ? null : formatNumeroSorteo(inscripcion.numero_sorteo, evento)
 
-  // Plantilla propia del evento (si la cargaron en /configuracion/eventos).
-  // El asunto es texto plano; el cuerpo es HTML (variables escapadas y saneado).
-  const varsTexto: Record<string, string> = {
-    nombre: `${nombre} ${apellido}`.trim(),
-    evento: evento.nombre,
-    numero: inscripcion.numero ?? '',
-    // Vacío si no participa del sorteo: una plantilla propia que use
-    // {numero_sorteo} en un evento sin sorteo no muestra nada, no "null".
-    numero_sorteo: numeroSorteo ?? '',
-    total: precioADefinir ? 'a informar por la organización' : `${monedaSimbolo} ${total.toFixed(2)}`,
-  }
-  const varsHtml = Object.fromEntries(
-    Object.entries(varsTexto).map(([k, v]) => [k, escapeHtml(v)]),
-  )
+  const cronograma = (() => {
+    // Lo que va en cuotas, con los vencimientos del plan publicado. La base
+    // es el día de la inscripción: las cuotas vencidas se suman a la
+    // primera, igual que el desktop al validarla.
+    const planes = inscripcion.planes && typeof inscripcion.planes === 'object' ? inscripcion.planes : {}
+    if (!Object.keys(planes).length) return []
+    const conceptos = normalizarConceptos(evento.conceptos)
+    const base = (inscripcion.created_at || '').slice(0, 10) || hoyUruguay()
+    const items = Array.isArray(inscripcion.items) ? inscripcion.items : []
+    const lista = Object.entries(planes).flatMap(([id, n]) => {
+      const c = conceptos.find(x => x.id === id)
+      if (!c?.plan || !(Number(n) >= 1)) return []
+      const importe = c.clave === 'costo_general' ? Number(inscripcion.importe)
+        : c.clave === 'transporte' ? Number(inscripcion.transporte_importe)
+        : c.clave === 'alimentacion' ? Number(inscripcion.alimentacion_importe)
+        : Number(items.find(it => it.concepto_id === id)?.importe) || 0
+      const nombre = c.clave === 'costo_general' ? 'Inscripción' : c.nombre
+      return generarCronograma(c.plan, Number(n), importe, base).map(q => ({ concepto: nombre, numero: q.numero, importe: q.importe, vencimiento: q.vencimiento }))
+    }).sort((a, b) => (a.vencimiento || '9999').localeCompare(b.vencimiento || '9999'))
+    // Cuotas sobre el total: la persona eligió N cuotas para todo; el mail
+    // las muestra sumadas por vencimiento ("Total · cuota 1").
+    if (esModoTotal(conceptos)) return sumarPorVencimiento(lista).map(q => ({ concepto: 'Total', ...q }))
+    return lista
+  })()
+
   // Plantilla según la modalidad: pago declarado usa la propia (con el aviso de
   // verificación de transferencia); preinscripción usa la suya. Si el campo del
   // caso está vacío, cae al recibo branded por defecto.
@@ -316,69 +328,76 @@ export function prepararAcuse(
       ? `${origen}/e/${evento.slug}?pago=1`
       : null
 
+  const data: ReciboEventoEmailData = {
+    empresa,
+    eventoNombre: evento.nombre,
+    eventoFecha: evento.fecha_inicio,
+    eventoFechaFin: evento.fecha_fin,
+    socioNombre: `${nombre} ${apellido}`.trim(),
+    socioDocumento: documento,
+    categoriaNombre: inscripcion.categoria_nombre,
+    tipoParticipante: inscripcion.tipo_participante,
+    importe: Number(inscripcion.importe),
+    llevaTransporte: !!inscripcion.lleva_transporte,
+    transporteImporte: Number(inscripcion.transporte_importe),
+    llevaAlimentacion: !!inscripcion.lleva_alimentacion,
+    alimentacionImporte: Number(inscripcion.alimentacion_importe),
+    alimentacionTipo: inscripcion.alimentacion_tipo,
+    cronograma,
+    otrosConceptos: (Array.isArray(inscripcion.items) ? inscripcion.items : []).map(it => ({
+      nombre: String(it?.nombre || 'Concepto'), cantidad: Math.max(1, Number(it?.cantidad) || 1),
+      opcion: it?.opcion ?? null, importe: Number(it?.importe) || 0, cuotas: Number(it?.cuotas) || null,
+    })),
+    total,
+    monedaCodigo: inscripcion.moneda_codigo,
+    monedaSimbolo,
+    modalidad: inscripcion.modalidad,
+    registroSinCosto,
+    precioADefinir,
+    soloSorteo,
+    confirmada,
+    entrada,
+    datosDeposito,
+    numero: inscripcion.numero,
+    numeroSorteo,
+    urlPago,
+    referenciaDeclarada: inscripcion.referencia_transferencia,
+    cambios,
+  }
+
+  // Plantilla propia del evento (si la cargaron en /configuracion/eventos).
+  // El asunto es texto plano; el cuerpo es HTML (variables escapadas y saneado).
+  const varsTexto: Record<string, string> = {
+    nombre: `${nombre} ${apellido}`.trim(),
+    evento: evento.nombre,
+    numero: inscripcion.numero ?? '',
+    // Vacío si no participa del sorteo: una plantilla propia que use
+    // {numero_sorteo} en un evento sin sorteo no muestra nada, no "null".
+    numero_sorteo: numeroSorteo ?? '',
+    total: precioADefinir ? 'a informar por la organización' : `${monedaSimbolo} ${total.toFixed(2)}`,
+    // Pago por depósito (docs/eventos-pago-por-deposito-propuesta.md, fase 1):
+    // la referencia a escribir en el depósito, la cuenta y lo que hay que
+    // depositar primero (lo de contado o, si todo va en cuotas, la primera).
+    referencia: inscripcion.numero ?? '',
+    datos_deposito: datosDeposito ?? '',
+    importe_a_pagar: importeAPagarTexto(data),
+  }
+  const varsHtml = Object.fromEntries(
+    Object.entries(varsTexto).map(([k, v]) => [k, escapeHtml(v)]),
+  )
+  // La cuenta se escribe en varias líneas en el desktop: en HTML van con <br>.
+  varsHtml.datos_deposito = escapeHtml(datosDeposito ?? '').replace(/\r\n?/g, '\n').trim().replace(/\n/g, '<br>')
+
   return {
     override: {
       asunto: asuntoTpl ? aplicarVariables(asuntoTpl, varsTexto) : null,
       html: htmlTpl ? sanitizeHtml(aplicarVariables(htmlTpl, varsHtml)) : null,
+      // Una plantilla propia de preinscripción que no trae {datos_deposito}
+      // (las de ejemplo guardadas antes de la fase 1 decían "coordiná el pago")
+      // se queda sin cuenta ni referencia: el mailer le agrega el recuadro
+      // "Cómo pagar" al final. Sólo sale si hay un pago que pedir.
+      anexarComoPagar: !!htmlTpl && !esPago && !htmlTpl.includes('{datos_deposito}'),
     },
-    data: {
-      empresa,
-      eventoNombre: evento.nombre,
-      eventoFecha: evento.fecha_inicio,
-      eventoFechaFin: evento.fecha_fin,
-      socioNombre: `${nombre} ${apellido}`.trim(),
-      socioDocumento: documento,
-      categoriaNombre: inscripcion.categoria_nombre,
-      tipoParticipante: inscripcion.tipo_participante,
-      importe: Number(inscripcion.importe),
-      llevaTransporte: !!inscripcion.lleva_transporte,
-      transporteImporte: Number(inscripcion.transporte_importe),
-      llevaAlimentacion: !!inscripcion.lleva_alimentacion,
-      alimentacionImporte: Number(inscripcion.alimentacion_importe),
-      alimentacionTipo: inscripcion.alimentacion_tipo,
-      cronograma: (() => {
-        // Lo que va en cuotas, con los vencimientos del plan publicado. La base
-        // es el día de la inscripción: las cuotas vencidas se suman a la
-        // primera, igual que el desktop al validarla.
-        const planes = inscripcion.planes && typeof inscripcion.planes === 'object' ? inscripcion.planes : {}
-        if (!Object.keys(planes).length) return []
-        const conceptos = normalizarConceptos(evento.conceptos)
-        const base = (inscripcion.created_at || '').slice(0, 10) || hoyUruguay()
-        const items = Array.isArray(inscripcion.items) ? inscripcion.items : []
-        const lista = Object.entries(planes).flatMap(([id, n]) => {
-          const c = conceptos.find(x => x.id === id)
-          if (!c?.plan || !(Number(n) >= 1)) return []
-          const importe = c.clave === 'costo_general' ? Number(inscripcion.importe)
-            : c.clave === 'transporte' ? Number(inscripcion.transporte_importe)
-            : c.clave === 'alimentacion' ? Number(inscripcion.alimentacion_importe)
-            : Number(items.find(it => it.concepto_id === id)?.importe) || 0
-          const nombre = c.clave === 'costo_general' ? 'Inscripción' : c.nombre
-          return generarCronograma(c.plan, Number(n), importe, base).map(q => ({ concepto: nombre, numero: q.numero, importe: q.importe, vencimiento: q.vencimiento }))
-        }).sort((a, b) => (a.vencimiento || '9999').localeCompare(b.vencimiento || '9999'))
-        // Cuotas sobre el total: la persona eligió N cuotas para todo; el mail
-        // las muestra sumadas por vencimiento ("Total · cuota 1").
-        if (esModoTotal(conceptos)) return sumarPorVencimiento(lista).map(q => ({ concepto: 'Total', ...q }))
-        return lista
-      })(),
-      otrosConceptos: (Array.isArray(inscripcion.items) ? inscripcion.items : []).map(it => ({
-        nombre: String(it?.nombre || 'Concepto'), cantidad: Math.max(1, Number(it?.cantidad) || 1),
-        opcion: it?.opcion ?? null, importe: Number(it?.importe) || 0, cuotas: Number(it?.cuotas) || null,
-      })),
-      total,
-      monedaCodigo: inscripcion.moneda_codigo,
-      monedaSimbolo,
-      modalidad: inscripcion.modalidad,
-      registroSinCosto,
-      precioADefinir,
-      soloSorteo,
-      confirmada,
-      entrada,
-      datosDeposito,
-      numero: inscripcion.numero,
-      numeroSorteo,
-      urlPago,
-      referenciaDeclarada: inscripcion.referencia_transferencia,
-      cambios,
-    },
+    data,
   }
 }

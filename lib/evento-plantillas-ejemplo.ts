@@ -6,7 +6,8 @@
  * guardado: quedan a la vista, sirven de referencia y se pueden editar.
  *
  * Ojo con las variables: sólo los mails las interpolan ({nombre} {evento}
- * {numero} {numero_sorteo} {total}). El encabezado/pie de la página pública y el certificado se
+ * {numero} {numero_sorteo} {total}, y desde la fase 1 del pago por depósito
+ * {referencia} {datos_deposito} {importe_a_pagar}). El encabezado/pie de la página pública y el certificado se
  * sanean y se insertan tal cual, así que ahí una llave sale literal.
  */
 
@@ -47,11 +48,15 @@ y en un minuto quedás inscripto.</p>
 
   mail_acuse_asunto: 'Preinscripción registrada — {evento}',
 
+  // Pago por depósito con referencia (docs/eventos-pago-por-deposito-propuesta.md):
+  // la cuenta, lo que hay que depositar y la referencia para el concepto.
   mail_acuse_html: `<p>Hola {nombre},</p>
-<p>Registramos tu preinscripción a <strong>{evento}</strong>. Tu cupo queda
-reservado con el número <strong>{numero}</strong>.</p>
-<p>Todavía figura como impaga: el importe a abonar es <strong>{total}</strong>.
-Coordiná el pago con la organización para confirmar tu lugar.</p>
+<p>Registramos tu inscripción a <strong>{evento}</strong>.</p>
+<p>Para confirmar tu lugar, depositá o transferí <strong>{importe_a_pagar}</strong>
+a esta cuenta:</p>
+<p>{datos_deposito}</p>
+<p>En el concepto o la referencia del depósito escribí <strong>{referencia}</strong>:
+así identificamos tu pago.</p>
 <p>¡Gracias y nos vemos pronto!</p>`,
 
   mail_acuse_pago_asunto: 'Inscripción con pago declarado — {evento}',
