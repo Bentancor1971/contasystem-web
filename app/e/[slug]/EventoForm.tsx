@@ -21,7 +21,7 @@ import type {
   ResolucionPublica,
   TipoParticipante,
 } from '@/lib/eventos-types'
-import { cuotasPosibles, enCuotasDe, esModoTotal, etiquetaCuotas, generarCronograma, hoyUruguay, precioConcepto, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { cuotasPosibles, enCuotasDe, esModoTotal, etiquetaCuotas, generarCronograma, hoyUruguay, pagosDelPlan, precioConcepto, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
 import { FormaDePago, FormaDePagoTotal, TiendaConceptos, type LineaFinanciable, type SeleccionConcepto } from './TiendaConceptos'
 import {
   ALIMENTACION_SIN_RESTRICCION,
@@ -654,11 +654,16 @@ export function EventoForm({
   // 1 cuota no se ofrece donde hay contado (07/12): si el tope de la cuota
   // mínima la deja en 1, es contado.
   const sinUnaCuota = (n: number) => (n < 2 ? 0 : n)
-  const cuotasDe = (c: ConceptoPublico | undefined): number =>
+  const cuotasDeSinVencidas = (c: ConceptoPublico | undefined): number =>
     !puedeCuotas(c) ? 0
       // Con el tope de la cuota mínima: si cambia lo elegido y baja el máximo, no queda pedido de más.
       : modoTotal ? (c.plan_total ? sinUnaCuota(Math.min(nTotalPedido, maxCuotasTotal)) : 0)
       : (cuotasSel[c.id] ?? (c.permite_contado ? 0 : c.plan!.cuotas_max))
+  // 08/12: si las fechas que ya pasaron dejan un solo pago y hay contado, es contado.
+  const cuotasDe = (c: ConceptoPublico | undefined): number => {
+    const n = cuotasDeSinVencidas(c)
+    return n > 0 && c?.plan && c.permite_contado && pagosDelPlan(c.plan, n, hoyUruguay()) < 2 ? 0 : n
+  }
   const conClave = (k: string) => conceptos.find((c) => c.clave === k)
   const cgConcepto = conClave('costo_general')
   const trConcepto = conClave('transporte')
@@ -2026,7 +2031,7 @@ export function EventoForm({
           {modoTotal && (
             <FormaDePagoTotal
               lineas={lineasCuotas}
-              n={sinUnaCuota(Math.min(nTotalPedido, maxCuotasTotal))}
+              n={cuotasDe(lineasCuotas.find((l) => l.concepto.plan_total)?.concepto)}
               maxN={maxCuotasTotal}
               onChange={(n) => setCuotasSel({ [CUOTAS_TOTAL]: n })}
               fmt={(n) => fmt(n)}

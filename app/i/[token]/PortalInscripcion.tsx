@@ -438,9 +438,9 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
                 <div><label className="label-mono block mb-1" htmlFor="cuo">Forma de pago</label>
                   <select id="cuo" className="field" value={agregarCuotas} onChange={(e) => setAgregarCuotas(Number(e.target.value))}>
                     {ofrecible.concepto.permite_contado && <option value={0}>Contado{ofrecible.contado ? ` · ${fmt(ofrecible.contado * agregarCant)}` : ''}</option>}
-                    {opcionesDeCuotas(ofrecible.concepto.plan.cuotas_max, ofrecible.concepto.permite_contado).map((k) => (
+                    {opcionesDeCuotas(ofrecible.concepto.plan.cuotas_max, ofrecible.concepto.permite_contado, null, { plan: ofrecible.concepto.plan, fechaBase: hoyUruguay() }).map((k) => (
                       <option key={k} value={k}>
-                        {etiquetaCuotas(generarCronograma(ofrecible.concepto.plan!, k, (ofrecible.en_cuotas ?? ofrecible.contado ?? 0) * agregarCant, hoyUruguay()).map((q) => q.importe), fmt, k)}
+                        {etiquetaCuotas(generarCronograma(ofrecible.concepto.plan!, k, (ofrecible.en_cuotas ?? ofrecible.contado ?? 0) * agregarCant, hoyUruguay()).map((q) => q.importe), fmt)}
                       </option>
                     ))}
                   </select></div>

@@ -244,12 +244,30 @@ function repartirEntero(total: number, pesos: number[]): number[] {
  * cuando se puede pagar al contado (sería el contado con recargo). La que ya
  * tiene la inscripción (`actual`) se mantiene aunque quede afuera.
  */
-export function opcionesDeCuotas(max: number, permiteContado: boolean, actual?: number | null): number[] {
+export function opcionesDeCuotas(max: number, permiteContado: boolean, actual?: number | null,
+  vigentes?: { plan: PlanCuotas; fechaBase: string }): number[] {
   const desde = permiteContado ? 2 : 1
-  const out = Array.from({ length: Math.max(0, Math.max(1, max) - desde + 1) }, (_, i) => desde + i)
+  let out = Array.from({ length: Math.max(0, Math.max(1, max) - desde + 1) }, (_, i) => desde + i)
+  // Con fechas ya pasadas, "k cuotas" son menos pagos (08/12): no se ofrece
+  // la que deja un solo pago donde hay contado (sería el contado con recargo).
+  if (vigentes && permiteContado) out = out.filter(k => pagosDelPlan(vigentes.plan, k, vigentes.fechaBase) >= 2)
   if (actual && actual > 0 && !out.includes(actual)) out.push(actual)
   return out.sort((a, b) => a - b)
 }
+
+/**
+ * Cuántos pagos quedan de verdad al elegir `k` cuotas a `fechaBase`: las
+ * fechas del plan que ya pasaron no son un pago aparte (su parte se reparte
+ * entre las que quedan). Al menos 1. Igual que el desktop.
+ */
+export function pagosDelPlan(plan: PlanCuotas, k: number, fechaBase: string): number {
+  const base = fechaBase.slice(0, 10)
+  return Math.max(1, fechasDelPlan(plan).slice(0, Math.max(1, k)).filter(f => !f || f >= base).length)
+}
+
+/** ¿Las fechas del plan ya no dan para cuotas? (menos de 2 pagos con el máximo). */
+export const cuotasVencidas = (plan: PlanCuotas, fechaBase: string) =>
+  pagosDelPlan(plan, plan.cuotas_max, fechaBase) < 2
 
 /**
  * Cuánto es cada cuota, dicho en palabras (08/12: "2 cuotas · $ 6.600" se
@@ -274,7 +292,7 @@ export function etiquetaCuotas(importes: number[], fmt: (n: number) => string, n
  * `total` en `n` cuotas: proporciones del plan (o partes iguales), lo que no se
  * toma va a la última elegida, cuotas sin decimales con el redondeo en la
  * primera, y las cuotas ya
- * vencidas a `fechaBase` se suman a la primera que no venció (D2).
+ * vencidas a `fechaBase` se reparten entre las que no vencieron (08/12; antes, D2: a la primera).
  */
 /** ¿El evento financia sobre el total? Lo dice cualquier concepto que entra al plan único. */
 export const esModoTotal = (conceptos: { plan_total: boolean }[]) => conceptos.some(c => c.plan_total)
@@ -324,12 +342,13 @@ export function generarCronograma(plan: PlanCuotas, n: number, total: number, fe
   const base = fechaBase.slice(0, 10)
   const vencida = (c: CuotaPropuesta) => !!c.vencimiento && c.vencimiento < base
   if (cuotas.some(vencida)) {
-    const atrasado = r2(cuotas.filter(vencida).reduce((s, c) => s + c.importe, 0))
-    const vigentes = cuotas.filter(c => !vencida(c))
-    if (vigentes.length === 0) cuotas = [{ numero: 1, importe: total, vencimiento: base }]
+    // Lo vencido se reparte entre las que no vencieron, con las proporciones
+    // del plan (08/12; antes iba a la primera). Igual que el desktop.
+    const idx = cuotas.map((c, i) => (vencida(c) ? -1 : i)).filter(i => i >= 0)
+    if (idx.length === 0) cuotas = [{ numero: 1, importe: total, vencimiento: base }]
     else {
-      vigentes[0] = { ...vigentes[0], importe: r2(vigentes[0].importe + atrasado) }
-      cuotas = vigentes.map((c, i) => ({ ...c, numero: i + 1 }))
+      const imps = repartirEntero(total, idx.map(i => props[i]))
+      cuotas = idx.map((i, k) => ({ numero: k + 1, importe: imps[k], vencimiento: cuotas[i].vencimiento }))
     }
   }
   return cuotas

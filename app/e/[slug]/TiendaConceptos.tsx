@@ -17,7 +17,7 @@ import {
   Bus, Car, Plane, Hotel, BedDouble, Utensils, Coffee, Shirt, BookOpen, FileText, GraduationCap,
   Laptop, Ticket, Gift, Package, Camera, Music, Mic, Award, Trophy, Star, Heart, Sparkles, Users,
 } from 'lucide-react'
-import { etiquetaCuotas, generarCronograma, opcionesDeCuotas, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { cuotasVencidas, etiquetaCuotas, generarCronograma, opcionesDeCuotas, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
 import { BarraCupo } from './BarraCupo'
 
 /** El mismo catálogo de 24 íconos que el desktop (src/lib/conceptos-catalogo.ts). */
@@ -185,9 +185,9 @@ export function FormaDePagoTotal({ lineas, n, maxN, onChange, fmt, fechaBase, so
           <span className="font-medium">Total</span>
           <select className="field w-auto" value={n} onChange={(e) => onChange(Number(e.target.value))} aria-label="Forma de pago del total">
             <option value={0}>Contado · {fmt(contado)}</option>
-            {opcionesDeCuotas(max, true).map((k) => (
+            {opcionesDeCuotas(max, true, null, plan ? { plan, fechaBase } : undefined).map((k) => (
               <option key={k} value={k}>
-                {etiquetaCuotas(sumarPorVencimiento(lineas.flatMap(l => (l.concepto.plan ? generarCronograma(l.concepto.plan, k, l.enCuotas, fechaBase) : []))).map(q => q.importe), fmt, k)}
+                {etiquetaCuotas(sumarPorVencimiento(lineas.flatMap(l => (l.concepto.plan ? generarCronograma(l.concepto.plan, k, l.enCuotas, fechaBase) : []))).map(q => q.importe), fmt)}
               </option>
             ))}
           </select>
@@ -201,6 +201,9 @@ export function FormaDePagoTotal({ lineas, n, maxN, onChange, fmt, fechaBase, so
               </li>
             ))}
           </ul>
+        )}
+        {plan && cuotasVencidas(plan, fechaBase) && (
+          <p className="text-[12px] text-ink-3">Las fechas de las cuotas ya pasaron: se paga al contado.</p>
         )}
         {plan && max < plan.cuotas_max && (
           <p className="text-[12px] text-ink-3">
@@ -263,13 +266,16 @@ export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase, soloCont
                 aria-label={`Forma de pago de ${nombre}`}
               >
                 {c.permite_contado && <option value={0}>Contado · {fmt(contado)}</option>}
-                {opcionesDeCuotas(max, c.permite_contado).map((k) => (
+                {opcionesDeCuotas(max, c.permite_contado, null, c.plan ? { plan: c.plan, fechaBase } : undefined).map((k) => (
                   <option key={k} value={k}>
-                    {c.plan ? etiquetaCuotas(generarCronograma(c.plan, k, enCuotas, fechaBase).map(q => q.importe), fmt, k) : `${k} cuotas`}
+                    {c.plan ? etiquetaCuotas(generarCronograma(c.plan, k, enCuotas, fechaBase).map(q => q.importe), fmt) : `${k} cuotas`}
                   </option>
                 ))}
               </select>
             </div>
+            {c.permite_contado && c.plan && cuotasVencidas(c.plan, fechaBase) && (
+              <p className="text-[12px] text-ink-3">Las fechas de las cuotas ya pasaron: se paga al contado.</p>
+            )}
             {crono.length > 0 && (
               <ul className="space-y-0.5 pl-1 text-sm font-mono text-ink-2">
                 {crono.map((q) => (
