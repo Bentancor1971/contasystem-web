@@ -8,7 +8,7 @@
  * y viaja con cada envío: el server lo revalida siempre.
  */
 import { useRef, useState } from 'react'
-import { Loader2, Lock, Upload } from 'lucide-react'
+import { Loader2, Lock, Upload, LogOut } from 'lucide-react'
 import { generarCronograma, hoyUruguay, opcionesDeCuotas } from '@/lib/eventos-conceptos'
 import {
   FORMA_PAGO, MAX_COMPROBANTE_BYTES, MEDIOS_PAGO, MIMES_COMPROBANTE, mensajeErrorPortal,
@@ -84,6 +84,19 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
     setDatos(r.data)
     setFactor(f)
     return true
+  }
+
+  /** Sale de la cuenta: borra lo cargado y vuelve a pedir el factor. No hay
+   *  sesión guardada (el factor vive sólo en esta pestaña), así que alcanza
+   *  con olvidarlo acá. */
+  function salir() {
+    if (enVuelo.current) return
+    setFactor(null); setDatos(null); setEntrada('')
+    setMarcadas([]); setFormaSel({}); setImporte(''); setFechaPago(hoyUruguay())
+    setMedio('transferencia'); setReferencia(''); setArchivo(null)
+    setAgregarId(''); setAgregarCant(1); setAgregarOpcion(''); setAgregarCuotas(0)
+    setAviso({ titulo: 'Saliste de tu inscripción', detalle: 'Para volver a entrar, escribí de nuevo los dígitos o abrí el link del mail.', tono: 'ok' })
+    window.scrollTo({ top: 0 })
   }
 
   async function onValidar(e: React.FormEvent) {
@@ -217,8 +230,16 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
     }
   }
 
+  const botonSalir = (
+    <button type="button" onClick={salir} disabled={ocupado}
+      className="inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink underline-offset-4 hover:underline disabled:opacity-50">
+      <LogOut size={15} aria-hidden /> Salir
+    </button>
+  )
+
   return (
     <div className="space-y-6 rise">
+      <div className="flex justify-end -mt-2">{botonSalir}</div>
       {aviso && <AvisoCaja a={aviso} />}
 
       {/* Resumen */}
@@ -437,6 +458,8 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
           </button>
         </form>
       )}
+
+      <div className="flex justify-center pt-2">{botonSalir}</div>
     </div>
   )
 }
