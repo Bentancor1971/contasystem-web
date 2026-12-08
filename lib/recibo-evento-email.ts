@@ -11,6 +11,8 @@
  * HTML email-safe: tablas + estilos inline.
  */
 
+import { etiquetaCuotas } from './eventos-conceptos'
+
 export type ModalidadInscripcion = 'reserva' | 'pago_transferencia'
 
 export interface CambioDato {
@@ -169,6 +171,25 @@ function escNl(s: string): string {
 /** `moneda` es lo que precede al número: el símbolo del evento o, si no hay, el código. */
 function formatImporte(n: number, moneda: string): string {
   return `${moneda} ${n.toLocaleString('es-UY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+/**
+ * Las cuotas juntas por vencimiento (08/12): lo que se paga cada fecha, con
+ * el detalle por concepto. Antes salía una fila por concepto ("Inscripción ·
+ * cuota 1", "Transporte · cuota 1") y no se veía cuánto era la cuota. Las sin
+ * vencimiento no se juntan entre sí: van por su número.
+ */
+function cuotasPorVencimiento(cronograma: { concepto: string; numero: number; importe: number; vencimiento: string | null }[]) {
+  const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+  const por = new Map<string, { vencimiento: string | null; importe: number; detalle: { concepto: string; importe: number }[] }>()
+  for (const q of cronograma) {
+    const k = q.vencimiento ? q.vencimiento.slice(0, 10) : `~${String(q.numero).padStart(4, '0')}`
+    const g = por.get(k) ?? { vencimiento: q.vencimiento, importe: 0, detalle: [] }
+    g.importe = r2(g.importe + (Number(q.importe) || 0))
+    g.detalle.push({ concepto: q.concepto, importe: Number(q.importe) || 0 })
+    por.set(k, g)
+  }
+  return [...por.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, g]) => g)
 }
 
 function fechaCorta(iso: string | null): string {
@@ -416,6 +437,14 @@ export function renderReciboEventoEmail(
   // El importe de la inscripción va en su propia fila, como los demás
   // conceptos: el total de arriba tiene que poder rearmarse sumando las filas.
   const conImporteInscripcion = !registroSinCosto && !aDefinir && Number(d.importe) > 0
+  // Las cuotas por vencimiento (08/12): cuánto es cada una, y debajo del
+  // importe total "2 cuotas de $ 3.300" (con lo de contado, si hay).
+  const gruposCuotas = aDefinir ? [] : cuotasPorVencimiento(d.cronograma || [])
+  const variosConceptosCuotas = new Set((d.cronograma || []).map((q) => q.concepto)).size > 1
+  const contadoAhora = primerPago(d.total, d.cronograma || []).ahora
+  const resumenCuotas = gruposCuotas.length
+    ? `${contadoAhora > 0 ? `${formatImporte(contadoAhora, M)} al contado y ` : ''}${etiquetaCuotas(gruposCuotas.map((g) => g.importe), (n) => formatImporte(n, M))}`
+    : ''
 
   const contenido = `
           <!-- Saludo -->
@@ -498,6 +527,7 @@ export function renderReciboEventoEmail(
                 <tr><td style="padding:24px;text-align:center;">
                   <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.8);text-transform:uppercase;letter-spacing:1px;">Importe total</p>
                   <p style="margin:8px 0 0;font-size:32px;font-weight:bold;color:${C.white};">${formatImporte(d.total, M)}</p>
+                  ${gruposCuotas.length ? `<p style="margin:8px 0 0;font-size:15px;color:${C.white};">${esc(resumenCuotas)}</p>` : ''}
                 </td></tr>
               </table>
             </td>
@@ -544,8 +574,8 @@ export function renderReciboEventoEmail(
           <tr>
             <td style="padding:0 32px 8px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.grayLight};border-radius:6px;overflow:hidden;">
-                <tr style="background-color:${C.accent};"><td colspan="3" style="padding:10px 16px;color:${C.white};font-size:14px;font-weight:bold;">Tus cuotas</td></tr>
-                ${(d.cronograma || []).map((q, i) => `<tr${i % 2 ? ' style="background-color:#fafafa;"' : ''}><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">${esc(q.concepto)} · cuota ${q.numero}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">${q.vencimiento ? esc(q.vencimiento.split('-').reverse().join('/')) : 'sin vencimiento'}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};text-align:right;">${formatImporte(q.importe, M)}</td></tr>`).join('')}
+                <tr style="background-color:${C.accent};"><td colspan="3" style="padding:10px 16px;color:${C.white};font-size:14px;font-weight:bold;">Tus cuotas: ${esc(etiquetaCuotas(gruposCuotas.map((g) => g.importe), (n) => formatImporte(n, M)))}</td></tr>
+                ${gruposCuotas.map((g, i) => `<tr${i % 2 ? ' style="background-color:#fafafa;"' : ''}><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">Cuota ${i + 1}${variosConceptosCuotas ? `<br><span style="font-size:11px;color:#94949b;">${g.detalle.map((x) => `${esc(x.concepto)} ${formatImporte(x.importe, M)}`).join(' · ')}</span>` : ''}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};">${g.vencimiento ? esc(fechaCorta(g.vencimiento)) : 'sin vencimiento'}</td><td style="padding:8px 16px;font-size:13px;color:${C.grayText};text-align:right;font-weight:bold;">${formatImporte(g.importe, M)}</td></tr>`).join('')}
                 <tr><td colspan="3" style="padding:10px 16px;font-size:12px;color:#94949b;">La primera cuota se paga en su vencimiento. Cuando la organización confirme tu inscripción te llega tu link personal, donde registrás los pagos.</td></tr>
               </table>
             </td>
@@ -616,17 +646,17 @@ export function renderReciboEventoEmail(
     `Modalidad: ${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : etiquetaReserva}`,
     confirmada ? 'Estado: Confirmada' : '',
     registroSinCosto || confirmada ? (d.numero ? `N.º de inscripción: ${d.numero}` : '') : '',
-    registroSinCosto ? '' : aDefinir ? 'Costo: lo informa la organización' : `Total: ${formatImporte(d.total, M)}`,
+    registroSinCosto ? '' : aDefinir ? 'Costo: lo informa la organización' : `Total: ${formatImporte(d.total, M)}${resumenCuotas ? ` (${resumenCuotas})` : ''}`,
   ].filter(Boolean)
   // Cómo pagar va arriba, después del saludo, como en el HTML.
   const pago = lineasComoPagar(d)
   // (filter(Boolean) ya sacó la línea en blanco: título, "Hola", saludo.)
   if (pago.length) lineas.splice(3, 0, ...pago, '')
   if ((d.cronograma || []).length && !aDefinir) {
-    lineas.push('', 'TUS CUOTAS')
-    for (const q of d.cronograma || []) {
-      lineas.push(`${q.concepto} · cuota ${q.numero} · ${q.vencimiento ? q.vencimiento.split('-').reverse().join('/') : 'sin vencimiento'} · ${formatImporte(q.importe, M)}`)
-    }
+    lineas.push('', `TUS CUOTAS: ${etiquetaCuotas(gruposCuotas.map((g) => g.importe), (n) => formatImporte(n, M))}`)
+    gruposCuotas.forEach((g, i) => {
+      lineas.push(`Cuota ${i + 1} · ${g.vencimiento ? fechaCorta(g.vencimiento) : 'sin vencimiento'} · ${formatImporte(g.importe, M)}${variosConceptosCuotas ? ` (${g.detalle.map((x) => `${x.concepto} ${formatImporte(x.importe, M)}`).join(' · ')})` : ''}`)
+    })
   }
   if (entrada) {
     lineas.push('', 'TU ENTRADA AL EVENTO')

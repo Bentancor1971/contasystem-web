@@ -252,6 +252,25 @@ export function opcionesDeCuotas(max: number, permiteContado: boolean, actual?: 
 }
 
 /**
+ * Cuánto es cada cuota, dicho en palabras (08/12: "2 cuotas · $ 6.600" se
+ * leía como si cada cuota valiera eso). Iguales: "2 cuotas de $ 3.300"; sólo
+ * la primera distinta (lleva el redondeo): "3 cuotas de $ 2.000 (la 1ª de
+ * $ 2.001)"; distintas (proporciones del plan): "3 cuotas · total $ 6.001".
+ * Igual que `etiquetaCuotas` del desktop.
+ */
+export function etiquetaCuotas(importes: number[], fmt: (n: number) => string, n: number = importes.length): string {
+  const k = n === 1 ? '1 cuota' : `${n} cuotas`
+  if (importes.length === 0) return k
+  const total = r2(importes.reduce((s, x) => s + x, 0))
+  if (importes.length === 1) return n === 1 ? `1 cuota de ${fmt(total)}` : `${k} · total ${fmt(total)}`
+  const resto = importes.slice(1)
+  const iguales = resto.every(x => Math.abs(x - resto[0]) < 0.005)
+  if (!iguales || importes.length !== n) return `${k} · total ${fmt(total)}`
+  if (Math.abs(importes[0] - resto[0]) < 0.005) return `${k} de ${fmt(resto[0])}`
+  return `${k} de ${fmt(resto[0])} (la 1ª de ${fmt(importes[0])})`
+}
+
+/**
  * `total` en `n` cuotas: proporciones del plan (o partes iguales), lo que no se
  * toma va a la última elegida, cuotas sin decimales con el redondeo en la
  * primera, y las cuotas ya
@@ -275,15 +294,19 @@ export function cuotasPosibles(plan: PlanCuotas, total: number, minimo: number |
   return 1
 }
 
-/** Las cuotas de varios conceptos sumadas por vencimiento (lo que ve la persona en modo total). */
-export function sumarPorVencimiento(cuotas: { vencimiento: string | null; importe: number }[]): { numero: number; vencimiento: string | null; importe: number }[] {
+/**
+ * Las cuotas de varios conceptos sumadas por vencimiento (lo que ve la persona
+ * en modo total). Las sin vencimiento no se juntan entre sí (serían una sola):
+ * van por su número, después de las que tienen fecha.
+ */
+export function sumarPorVencimiento(cuotas: { numero?: number; vencimiento: string | null; importe: number }[]): { numero: number; vencimiento: string | null; importe: number }[] {
   const por = new Map<string, number>()
   for (const c of cuotas) {
-    const k = c.vencimiento || '9999-12-31'
+    const k = c.vencimiento || `~${String(c.numero ?? 0).padStart(4, '0')}`
     por.set(k, r2((por.get(k) ?? 0) + c.importe))
   }
   return [...por.entries()].sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, importe], i) => ({ numero: i + 1, vencimiento: k === '9999-12-31' ? null : k, importe }))
+    .map(([k, importe], i) => ({ numero: i + 1, vencimiento: k.startsWith('~') ? null : k, importe }))
 }
 
 export function generarCronograma(plan: PlanCuotas, n: number, total: number, fechaBase: string): CuotaPropuesta[] {

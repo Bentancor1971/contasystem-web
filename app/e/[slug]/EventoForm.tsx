@@ -21,7 +21,7 @@ import type {
   ResolucionPublica,
   TipoParticipante,
 } from '@/lib/eventos-types'
-import { cuotasPosibles, enCuotasDe, esModoTotal, hoyUruguay, precioConcepto, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { cuotasPosibles, enCuotasDe, esModoTotal, etiquetaCuotas, generarCronograma, hoyUruguay, precioConcepto, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
 import { FormaDePago, FormaDePagoTotal, TiendaConceptos, type LineaFinanciable, type SeleccionConcepto } from './TiendaConceptos'
 import {
   ALIMENTACION_SIN_RESTRICCION,
@@ -696,6 +696,12 @@ export function EventoForm({
   const alimentacionEfectiva = lineaDe(alConcepto) ? efectivo(alConcepto, alimentacionImporte, lineaDe(alConcepto)!.enCuotas) : alimentacionImporte
   const otrosImporte = itemsElegidos.reduce((s, it) => s + efectivo(it.concepto, it.contado, it.enCuotas), 0)
   const enCuotasTotal = lineasCuotas.filter((l) => cuotasDe(l.concepto) > 0).reduce((s, l) => s + l.enCuotas, 0)
+  // Para el resumen del total (08/12): cuánto suma el recargo y cuánto es cada cuota.
+  const recargoCuotas = lineasCuotas.filter((l) => cuotasDe(l.concepto) > 0).reduce((s, l) => s + l.enCuotas - l.contado, 0)
+  const vencimientosCuotas = sumarPorVencimiento(lineasCuotas.flatMap((l) => {
+    const n = cuotasDe(l.concepto)
+    return n > 0 && l.concepto.plan ? generarCronograma(l.concepto.plan, n, l.enCuotas, hoyUruguay()) : []
+  }))
   const total = categoriaEfectiva + transporteEfectivo + alimentacionEfectiva + otrosImporte
   // Lo elegido con importe que no se puede financiar: la forma de pago lo nombra.
   const soloContado = [
@@ -2172,11 +2178,22 @@ export function EventoForm({
                 </span>
               </div>
               {enCuotasTotal > 0 && (
-                <p className="text-sm text-ink-2 text-right font-mono">
-                  {total - enCuotasTotal > 0.005
-                    ? `Ahora ${fmt(total - enCuotasTotal)} · en cuotas ${fmt(enCuotasTotal)}`
-                    : `Todo en cuotas: no pagás nada al inscribirte`}
-                </p>
+                <div className="text-sm text-ink-2 text-right font-mono space-y-0.5">
+                  {recargoCuotas > 0.005 && (
+                    <p>Al contado serían {fmt(total - recargoCuotas)} · el recargo de las cuotas, {fmt(recargoCuotas)}</p>
+                  )}
+                  <p>
+                    {total - enCuotasTotal > 0.005
+                      ? `Ahora pagás ${fmt(total - enCuotasTotal)} al contado`
+                      : 'No pagás nada al inscribirte'}
+                  </p>
+                  {vencimientosCuotas.length > 0 && (
+                    <p className="text-ink font-semibold">
+                      {etiquetaCuotas(vencimientosCuotas.map((q) => q.importe), (n) => fmt(n))}
+                      {vencimientosCuotas[0].vencimiento ? `, la primera el ${vencimientosCuotas[0].vencimiento.split('-').reverse().join('/')}` : ''}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           )}

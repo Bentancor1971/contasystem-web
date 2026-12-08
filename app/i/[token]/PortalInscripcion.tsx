@@ -9,7 +9,7 @@
  */
 import { useRef, useState } from 'react'
 import { Loader2, Lock, Upload, LogOut } from 'lucide-react'
-import { generarCronograma, hoyUruguay, opcionesDeCuotas } from '@/lib/eventos-conceptos'
+import { etiquetaCuotas, generarCronograma, hoyUruguay, opcionesDeCuotas } from '@/lib/eventos-conceptos'
 import {
   FORMA_PAGO, MAX_COMPROBANTE_BYTES, MEDIOS_PAGO, MIMES_COMPROBANTE, mensajeErrorPortal,
   type CuentaValidada, type ErrorPortal,
@@ -437,8 +437,12 @@ export function PortalInscripcion({ token, modoFactor, verificacionDigitos }: {
               {!total && ofrecible.concepto.permite_financiado && ofrecible.concepto.plan && (
                 <div><label className="label-mono block mb-1" htmlFor="cuo">Forma de pago</label>
                   <select id="cuo" className="field" value={agregarCuotas} onChange={(e) => setAgregarCuotas(Number(e.target.value))}>
-                    {ofrecible.concepto.permite_contado && <option value={0}>Contado</option>}
-                    {opcionesDeCuotas(ofrecible.concepto.plan.cuotas_max, ofrecible.concepto.permite_contado).map((k) => <option key={k} value={k}>{k === 1 ? '1 cuota' : `${k} cuotas`}</option>)}
+                    {ofrecible.concepto.permite_contado && <option value={0}>Contado{ofrecible.contado ? ` · ${fmt(ofrecible.contado * agregarCant)}` : ''}</option>}
+                    {opcionesDeCuotas(ofrecible.concepto.plan.cuotas_max, ofrecible.concepto.permite_contado).map((k) => (
+                      <option key={k} value={k}>
+                        {etiquetaCuotas(generarCronograma(ofrecible.concepto.plan!, k, (ofrecible.en_cuotas ?? ofrecible.contado ?? 0) * agregarCant, hoyUruguay()).map((q) => q.importe), fmt, k)}
+                      </option>
+                    ))}
                   </select></div>
               )}
             </div>

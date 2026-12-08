@@ -17,7 +17,7 @@ import {
   Bus, Car, Plane, Hotel, BedDouble, Utensils, Coffee, Shirt, BookOpen, FileText, GraduationCap,
   Laptop, Ticket, Gift, Package, Camera, Music, Mic, Award, Trophy, Star, Heart, Sparkles, Users,
 } from 'lucide-react'
-import { generarCronograma, opcionesDeCuotas, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
+import { etiquetaCuotas, generarCronograma, opcionesDeCuotas, sumarPorVencimiento, type ConceptoPublico } from '@/lib/eventos-conceptos'
 import { BarraCupo } from './BarraCupo'
 
 /** El mismo catálogo de 24 íconos que el desktop (src/lib/conceptos-catalogo.ts). */
@@ -186,7 +186,9 @@ export function FormaDePagoTotal({ lineas, n, maxN, onChange, fmt, fechaBase, so
           <select className="field w-auto" value={n} onChange={(e) => onChange(Number(e.target.value))} aria-label="Forma de pago del total">
             <option value={0}>Contado · {fmt(contado)}</option>
             {opcionesDeCuotas(max, true).map((k) => (
-              <option key={k} value={k}>{k} cuotas · {fmt(enCuotas)}</option>
+              <option key={k} value={k}>
+                {etiquetaCuotas(sumarPorVencimiento(lineas.flatMap(l => (l.concepto.plan ? generarCronograma(l.concepto.plan, k, l.enCuotas, fechaBase) : []))).map(q => q.importe), fmt, k)}
+              </option>
             ))}
           </select>
         </div>
@@ -262,7 +264,9 @@ export function FormaDePago({ lineas, cuotas, onChange, fmt, fechaBase, soloCont
               >
                 {c.permite_contado && <option value={0}>Contado · {fmt(contado)}</option>}
                 {opcionesDeCuotas(max, c.permite_contado).map((k) => (
-                  <option key={k} value={k}>{k === 1 ? '1 cuota' : `${k} cuotas`} · {fmt(enCuotas)}</option>
+                  <option key={k} value={k}>
+                    {c.plan ? etiquetaCuotas(generarCronograma(c.plan, k, enCuotas, fechaBase).map(q => q.importe), fmt, k) : `${k} cuotas`}
+                  </option>
                 ))}
               </select>
             </div>
