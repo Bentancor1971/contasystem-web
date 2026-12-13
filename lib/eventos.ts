@@ -43,6 +43,7 @@ import { esCedulaUruguayaValida } from '@/lib/cedula'
 import { esTablaInexistente } from '@/lib/birthday-template-store'
 import { loadEventoWebConfig } from '@/lib/evento-web-config'
 import { conceptosPublicos, normalizarConceptos, type UsoConceptos } from '@/lib/eventos-conceptos'
+import { normalizarCamposAnotacion, normalizarDocumentosRequeridos } from '@/lib/eventos-documentacion-types'
 
 /**
  * Estados de inscripción que ocupan cupo (evento y transporte).
@@ -645,6 +646,9 @@ async function loadEventoPublicoImpl(
     email_contacto: (ev.email_contacto || '').trim() || null,
     // Precio a definir no se financia (P10): los planes no viajan.
     conceptos: conceptosPublicos(conceptos, usoConceptos).map(c => aDefinir ? { ...c, permite_financiado: false, plan: null } : c),
+    documentos_requeridos: normalizarDocumentosRequeridos(ev.documentos_requeridos),
+    acceso_con_codigo: ev.acceso_con_codigo === true,
+    anotaciones_campos: normalizarCamposAnotacion(ev.anotaciones_campos),
   }
 }
 

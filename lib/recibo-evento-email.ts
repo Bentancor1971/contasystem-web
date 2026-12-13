@@ -153,6 +153,12 @@ export interface ReciboEventoEmailData {
   /** Referencia de transferencia que la persona declaró (modalidad "pago realizado"). */
   referenciaDeclarada?: string | null
   cambios: CambioDato[]
+  /**
+   * Documentación del evento (87_): el link /r/ de esta inscripción y los
+   * documentos obligatorios que dejó para después. null = el evento no pide.
+   * pide_documentos=false: el link es sólo por las anotaciones (13/12/2026).
+   */
+  documentacion?: { url: string; pendientes: string[]; pide_documentos?: boolean } | null
 }
 
 function esc(s: string): string {
@@ -315,6 +321,39 @@ function lineasComoPagar(d: ReciboEventoEmailData): string[] {
  * guardaron antes de la fase 1 decían "coordiná el pago"). '' si no hay pago
  * que pedir.
  */
+/** Recuadro "Documentación": el link /r/ y lo que falta. */
+function bloqueDocumentacion(d: ReciboEventoEmailData, C: ReturnType<typeof getColors>): string {
+  const doc = d.documentacion
+  if (!doc) return ''
+  if (doc.pide_documentos === false) {
+    return `
+              <div style="padding:14px 16px;background-color:#f0f9ff;border-left:3px solid ${C.secondary};border-radius:0 4px 4px 0;">
+                <p style="margin:0 0 6px;font-size:14px;font-weight:bold;color:${C.grayText};">Tu inscripción</p>
+                <p style="margin:0 0 8px;font-size:13px;color:${C.grayText};">En este link podés ver lo que nos contaste, corregirlo mientras la inscripción esté abierta y leer las novedades que te dejemos:</p>
+                <a href="${esc(doc.url)}" target="_blank" style="display:inline-block;padding:10px 20px;font-size:14px;font-weight:bold;color:${C.white};background-color:${C.primary};border-radius:6px;text-decoration:none;">Ver mi inscripción</a>
+                <p style="margin:8px 0 0;font-size:12px;color:#94949b;">Si el botón no funciona, copiá este enlace: <a href="${esc(doc.url)}" style="color:${C.secondary};">${esc(doc.url)}</a></p>
+              </div>`
+  }
+  const falta = doc.pendientes.length > 0
+  return `
+              <div style="padding:14px 16px;background-color:${falta ? '#fffbeb' : '#f0f9ff'};border-left:3px solid ${falta ? C.accent : C.secondary};border-radius:0 4px 4px 0;">
+                <p style="margin:0 0 6px;font-size:14px;font-weight:bold;color:${C.grayText};">Documentación</p>
+                ${falta
+                  ? `<p style="margin:0 0 6px;font-size:13px;color:${C.grayText};">Todavía falta que nos envíes:</p><ul style="margin:0 0 8px 18px;padding:0;font-size:13px;color:${C.grayText};">${doc.pendientes.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`
+                  : `<p style="margin:0 0 8px;font-size:13px;color:${C.grayText};">Recibimos lo que adjuntaste; lo vamos a revisar.</p>`}
+                <p style="margin:0 0 8px;font-size:13px;color:${C.grayText};">En este link podés subir lo que falte y ver cómo quedó cada documento:</p>
+                <a href="${esc(doc.url)}" target="_blank" style="display:inline-block;padding:10px 20px;font-size:14px;font-weight:bold;color:${C.white};background-color:${C.primary};border-radius:6px;text-decoration:none;">Mi documentación</a>
+                <p style="margin:8px 0 0;font-size:12px;color:#94949b;">Si el botón no funciona, copiá este enlace: <a href="${esc(doc.url)}" style="color:${C.secondary};">${esc(doc.url)}</a></p>
+              </div>`
+}
+
+/** Para una plantilla propia: el recuadro de documentación al final, si la plantilla no trae el link. */
+export function documentacionParaPlantilla(d: ReciboEventoEmailData, html: string, branding?: Partial<BrandingConfig>): string {
+  if (!d.documentacion || html.includes(d.documentacion.url)) return ''
+  const bloque = bloqueDocumentacion(d, getColors({ ...DEFAULT_BRANDING, ...branding }))
+  return `<div style="margin:20px 0 0;max-width:600px;font-family:Arial,Helvetica,sans-serif;">${bloque}</div>`
+}
+
 export function comoPagarParaPlantilla(d: ReciboEventoEmailData, branding?: Partial<BrandingConfig>): string {
   const tabla = tablaComoPagar(d, getColors({ ...DEFAULT_BRANDING, ...branding }))
   return tabla ? `<div style="margin:20px 0 0;max-width:600px;font-family:Arial,Helvetica,sans-serif;">${tabla}</div>` : ''
@@ -594,6 +633,12 @@ export function renderReciboEventoEmail(
             </td>
           </tr>` : ''}
 
+          ${d.documentacion ? `
+          <tr>
+            <td style="padding:8px 32px 8px;">${bloqueDocumentacion(d, C)}
+            </td>
+          </tr>` : ''}
+
           ${d.cambios.length > 0 ? `
           <tr>
             <td style="padding:8px 32px 8px;">
@@ -670,6 +715,13 @@ export function renderReciboEventoEmail(
     lineas.push('', 'Pago declarado:', d.datosDeposito)
     if (!aDefinir) lineas.push(`Importe: ${formatImporte(d.total, M)}`)
     if (d.referenciaDeclarada) lineas.push(`Referencia declarada: ${d.referenciaDeclarada}`)
+  }
+  if (d.documentacion?.pide_documentos === false) {
+    lineas.push('', 'TU INSCRIPCIÓN', `Mirá y corregí lo que nos contaste, y leé nuestras novedades, en: ${d.documentacion.url}`)
+  } else if (d.documentacion) {
+    lineas.push('', 'DOCUMENTACIÓN')
+    if (d.documentacion.pendientes.length) lineas.push(`Falta que nos envíes: ${d.documentacion.pendientes.join(', ')}`)
+    lineas.push(`Subila y mirá cómo quedó cada documento en: ${d.documentacion.url}`)
   }
   if (d.cambios.length > 0) {
     lineas.push('', 'Actualizamos tus datos:')

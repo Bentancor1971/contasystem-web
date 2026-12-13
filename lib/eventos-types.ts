@@ -6,6 +6,7 @@
 
 import { simboloMoneda } from '@/lib/format'
 import type { ConceptoPublico } from '@/lib/eventos-conceptos'
+import type { CampoAnotacionPublico, DocumentoRequeridoPublico } from '@/lib/eventos-documentacion-types'
 
 export type TipoParticipante = 'socio' | 'no_socio'
 
@@ -323,6 +324,13 @@ export interface EventoRemoto {
    * lib/eventos-conceptos.ts; vacío o ausente = evento sin tienda ni cuotas.
    */
   conceptos?: unknown
+  /** Documentos que pide el evento (87_, JSONB). Ver `normalizarDocumentosRequeridos`. */
+  documentos_requeridos?: unknown
+  documentacion_aprobada_requerida?: boolean | null
+  /** Ingreso con cédula + código personal del evento (87_). */
+  acceso_con_codigo?: boolean | null
+  /** Campos de anotación visibles para la persona (87_, JSONB). Ver `normalizarCamposAnotacion`. */
+  anotaciones_campos?: unknown
   /** El evento incluye un sorteo (opt-in al inscribirse). Ver docs/supabase/31. */
   sorteo_disponible: boolean
   /**
@@ -781,6 +789,12 @@ export interface EventoPublico {
    * tres de siempre (clave). Vacío = sin tienda ni cuotas.
    */
   conceptos: ConceptoPublico[]
+  /** Documentación que se adjunta al inscribirse (87_). Vacío = no pide nada. */
+  documentos_requeridos: DocumentoRequeridoPublico[]
+  /** El ingreso exige cédula + el código personal que llegó por mail (87_). */
+  acceso_con_codigo: boolean
+  /** Campos de anotación que ve la persona (87_). Vacío = ninguno. */
+  anotaciones_campos: CampoAnotacionPublico[]
   /** Mail de contacto que cargó el desktop (texto), o null. */
   email_contacto: string | null
   /** Config web del evento (visibilidad + HTML propio). Nunca null: cae a defaults. */
@@ -847,6 +861,9 @@ export interface EventoFormProps {
   registro_permitido: RegistroPermitido
   /** Conceptos agregados y planes de cuotas (ver EventoPublico.conceptos). */
   conceptos: ConceptoPublico[]
+  documentos_requeridos: DocumentoRequeridoPublico[]
+  acceso_con_codigo: boolean
+  anotaciones_campos: CampoAnotacionPublico[]
   /** Mail de contacto del evento: los "consultá con la organización" dicen adónde. */
   email_contacto: string | null
   /** Sólo los flags de visibilidad/obligatoriedad que el form consulta. */
@@ -894,6 +911,9 @@ export function proyectarEventoFormProps(evento: EventoPublico): EventoFormProps
     precio_a_definir: evento.precio_a_definir,
     registro_permitido: evento.registro_permitido,
     conceptos: evento.conceptos,
+    documentos_requeridos: evento.documentos_requeridos,
+    acceso_con_codigo: evento.acceso_con_codigo,
+    anotaciones_campos: evento.anotaciones_campos,
     email_contacto: evento.email_contacto,
     config: {
       mostrar_apellido: evento.config.mostrar_apellido,

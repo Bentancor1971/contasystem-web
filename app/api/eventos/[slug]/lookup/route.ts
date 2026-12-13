@@ -1,9 +1,12 @@
 /**
- * POST /api/eventos/[slug]/lookup   body: { documento }
+ * POST /api/eventos/[slug]/lookup   body: { documento, codigo_acceso? }
  *
  * Endpoint PÚBLICO. Resuelve la cédula contra el registro del evento y devuelve
  * quién es + el tipo de participante que le corresponde (socio / no_socio),
  * aplicando la regla de cuotas del evento. Usa service_role (RLS cerrado a anon).
+ *
+ * Evento con acceso por código (87_): sin el código personal que llegó por mail
+ * no se resuelve la cédula — ni siquiera se dice si está en el padrón.
  */
 
 import { NextResponse } from 'next/server'
@@ -16,6 +19,7 @@ import {
   resolverParticipante,
 } from '@/lib/eventos'
 import { normalizeDocumento } from '@/lib/documento'
+import { codigoAccesoValido, MENSAJE_CODIGO_INVALIDO } from '@/lib/eventos-documentacion'
 import { LIMITES, permitido, RESPUESTA_429 } from '@/lib/rate-limit'
 
 export const runtime = 'nodejs'
@@ -23,6 +27,9 @@ export const dynamic = 'force-dynamic'
 
 interface Body {
   documento?: unknown
+  codigo_acceso?: unknown
+  /** "Registrar mi pago" por cédula: sólo busca la inscripción previa. */
+  para_pago?: unknown
 }
 
 export async function POST(
@@ -54,6 +61,20 @@ export async function POST(
     const evento = await loadEventoRemotoBySlug(admin, slug)
     if (!evento) {
       return NextResponse.json({ error: 'Evento no encontrado' }, { status: 404 })
+    }
+
+    // Registrar un pago no abre el formulario: con código o sin él, sólo se
+    // contesta si ya hay una inscripción (lo mismo que dice el 409 de /inscribir).
+    if (evento.acceso_con_codigo === true && body.para_pago === true) {
+      const previa = await buscarInscripcionPrevia(admin, evento.id, documentoRaw)
+      return NextResponse.json({ inscripcion_previa: previa })
+    }
+
+    if (evento.acceso_con_codigo === true) {
+      const codigo = typeof body.codigo_acceso === 'string' ? body.codigo_acceso : ''
+      if (!(await codigoAccesoValido(admin, evento.id, documentoRaw, codigo))) {
+        return NextResponse.json({ error: MENSAJE_CODIGO_INVALIDO, codigo_invalido: true }, { status: 403 })
+      }
     }
 
     const [r, previa] = await Promise.all([

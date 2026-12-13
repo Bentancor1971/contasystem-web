@@ -135,7 +135,7 @@ export function RegistrarPago({
       const res = await fetch(porNumero ? `/api/eventos/${slug}/pago/buscar` : `/api/eventos/${slug}/lookup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(porNumero ? { numero: codigo.trim() } : { documento: documento.trim() }),
+        body: JSON.stringify(porNumero ? { numero: codigo.trim() } : { documento: documento.trim(), para_pago: true }),
       })
       const data = (await res.json()) as Pick<ResolucionPublica, 'inscripcion_previa'> & { error?: string }
       if (!res.ok) {

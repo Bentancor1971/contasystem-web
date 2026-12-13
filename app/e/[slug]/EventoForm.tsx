@@ -10,7 +10,7 @@
 
 import { useState } from 'react'
 import toast from 'react-hot-toast'
-import { CheckCircle2, Loader2, Search, Ticket, Info, X, Landmark, CalendarClock, AlertCircle, Mail, Receipt, Gift } from 'lucide-react'
+import { CheckCircle2, Loader2, Search, Ticket, Info, X, Landmark, CalendarClock, AlertCircle, Mail, Receipt, Gift, FolderOpen } from 'lucide-react'
 import type {
   ClaveLeyenda,
   EventoFormProps,
@@ -33,6 +33,10 @@ import {
   textoCuposSorteo,
 } from '@/lib/eventos-types'
 import { RegistrarPago } from './RegistrarPago'
+import { DocumentosEvento, obligatoriosSinElegir, type SeleccionDocumentos } from './DocumentosEvento'
+import { AnotacionesEvento, anotacionesSinCompletar, type ValoresAnotacion } from './AnotacionesEvento'
+import { subirArchivoDocumento } from '@/lib/documentos-cliente'
+import type { ArchivoDocumentoCliente } from '@/lib/eventos-documentacion-types'
 
 /**
  * A nivel módulo: el formato no depende de nada por request y crearlo de nuevo
@@ -229,6 +233,8 @@ interface Resultado {
    * promete un mail que no va a llegar (E9).
    */
   mail_mask: string | null
+  /** Link /r/ de la documentación (87_) y los obligatorios que dejó para después. */
+  documentacion?: { url: string; pendientes: string[]; pide_documentos?: boolean } | null
 }
 
 /**
@@ -333,7 +339,17 @@ export function EventoForm({
     ModalidadElegida | 'registrar_pago' | null
   >(abrirRegistrarPago && registrarPagoDisponible ? 'registrar_pago' : modalidadUnica)
   const [documento, setDocumento] = useState('')
+  // Ingreso con código (87_): el código personal que llegó en el mail del evento.
+  const [codigoAcceso, setCodigoAcceso] = useState('')
   const [verificando, setVerificando] = useState(false)
+  // Documentación (87_): archivos elegidos por documento pedido.
+  const [docsSel, setDocsSel] = useState<SeleccionDocumentos>({})
+  const [docsDespues, setDocsDespues] = useState(false)
+  const [docsResaltar, setDocsResaltar] = useState(false)
+  const [subiendoDocs, setSubiendoDocs] = useState<string | null>(null)
+  // Anotaciones que completa la persona (87_, 13/12/2026).
+  const [anotVal, setAnotVal] = useState<ValoresAnotacion>({})
+  const [anotResaltar, setAnotResaltar] = useState(false)
   const [resuelto, setResuelto] = useState<ResolucionPublica | null>(null)
 
   const [nombre, setNombre] = useState('')
@@ -448,6 +464,11 @@ export function EventoForm({
     setReferenciaTransferencia('')
     setAgregados({})
     setCuotasSel({})
+    setDocsSel({})
+    setDocsDespues(false)
+    setDocsResaltar(false)
+    setAnotVal({})
+    setAnotResaltar(false)
     // Los campos quedan vacíos de nuevo: arrastrar el resaltado del inscripto
     // anterior sería marcarle errores a alguien que todavía no intentó nada.
     setFaltantes(new Set())
@@ -456,6 +477,7 @@ export function EventoForm({
   // Vuelve el formulario al estado inicial (útil en modo kiosco, para el siguiente inscripto).
   function cerrarFormulario() {
     setDocumento('')
+    setCodigoAcceso('')
     setVerificando(false)
     setResuelto(null)
     limpiarDatosPersona()
@@ -802,6 +824,40 @@ export function EventoForm({
               .
             </span>
           </p>
+        )}
+        {resultado.documentacion?.pide_documentos === false && (
+          <div className="mb-6 rounded-xl border border-line px-5 py-4">
+            <p className="flex items-center gap-2 font-medium">
+              <FolderOpen size={16} className="shrink-0" /> Tu inscripción
+            </p>
+            <p className="text-sm text-ink-2 mt-1">
+              En este link ves lo que nos contaste, lo podés corregir mientras la inscripción esté abierta y vas a
+              encontrar las novedades que te dejemos (también te llega por mail):
+            </p>
+            <a href={resultado.documentacion.url} className="btn-ghost text-sm mt-2 inline-flex" target="_blank" rel="noopener">
+              <FolderOpen size={14} /> Ver mi inscripción
+            </a>
+          </div>
+        )}
+        {resultado.documentacion && resultado.documentacion.pide_documentos !== false && (
+          <div className={`mb-6 rounded-xl border px-5 py-4 ${resultado.documentacion.pendientes.length ? 'border-status-warn' : 'border-line'}`}>
+            <p className="flex items-center gap-2 font-medium">
+              <FolderOpen size={16} className="shrink-0" /> Documentación
+            </p>
+            {resultado.documentacion.pendientes.length > 0 ? (
+              <p className="text-sm text-ink-2 mt-1">
+                Te falta enviar: <strong>{enumerar(resultado.documentacion.pendientes)}</strong>. Podés subirlo cuando
+                lo tengas desde este link (también te llega por mail):
+              </p>
+            ) : (
+              <p className="text-sm text-ink-2 mt-1">
+                Recibimos lo que adjuntaste; la organización lo va a revisar. En este link ves cómo quedó cada documento:
+              </p>
+            )}
+            <a href={resultado.documentacion.url} className="btn-ghost text-sm mt-2 inline-flex" target="_blank" rel="noopener">
+              <FolderOpen size={14} /> Mi documentación
+            </a>
+          </div>
         )}
         {/* El número de sorteo se destaca: es lo que la persona tiene que
             conservar. `!= null` y no truthiness — el 0 es un número válido. */}
@@ -1182,13 +1238,18 @@ export function EventoForm({
       toast.error('Ingresá una cédula válida')
       return
     }
+    if (evento.acceso_con_codigo && codigoAcceso.trim().length < 4) {
+      toast.error('Ingresá el código de acceso que te llegó por mail')
+      document.getElementById('codigo-acceso')?.focus()
+      return
+    }
     setRechazo(null)
     setVerificando(true)
     try {
       const res = await fetch(`/api/eventos/${evento.slug}/lookup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documento: doc }),
+        body: JSON.stringify({ documento: doc, codigo_acceso: codigoAcceso.trim() }),
       })
       const data = (await res.json()) as ResolucionPublica & { error?: string }
       if (!res.ok) {
@@ -1266,7 +1327,7 @@ export function EventoForm({
       const res = await fetch(`/api/eventos/${evento.slug}/lookup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documento: documento.trim() }),
+        body: JSON.stringify({ documento: documento.trim(), codigo_acceso: codigoAcceso.trim() }),
       })
       if (!res.ok) return null
       const data = (await res.json()) as ResolucionPublica
@@ -1355,8 +1416,42 @@ export function EventoForm({
     }
     setFaltantes(new Set())
 
+    // Anotaciones (87_): los obligatorios, completos.
+    const anotFaltan = anotacionesSinCompletar(evento.anotaciones_campos, anotVal)
+    if (anotFaltan.length > 0) {
+      setAnotResaltar(true)
+      toast.error(`Completá: ${enumerar(anotFaltan.map((c) => c.nombre))}`)
+      document.getElementById('anotaciones-bloque')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+
+    // Documentación (87_): un obligatorio sin archivo sólo pasa si dijo que lo manda después.
+    const docsFaltan = obligatoriosSinElegir(evento.documentos_requeridos, docsSel)
+    if (docsFaltan.length > 0 && !docsDespues) {
+      setDocsResaltar(true)
+      toast.error(`Falta adjuntar: ${enumerar(docsFaltan.map((d) => d.nombre))}`)
+      document.getElementById('documentos-bloque')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+
     setEnviando(true)
     try {
+      // Los archivos se suben antes: la inscripción viaja con sus rutas. Si uno
+      // falla no se inscribe —que no quede anotada creyendo que mandó todo—.
+      const documentosSubidos: ArchivoDocumentoCliente[] = []
+      const aSubir = evento.documentos_requeridos.flatMap((r) => (docsSel[r.id] ?? []).map((f) => ({ r, f })))
+      for (const [i, { r, f }] of aSubir.entries()) {
+        setSubiendoDocs(`Subiendo documentación (${i + 1} de ${aSubir.length})…`)
+        const up = await subirArchivoDocumento(`/api/eventos/${evento.slug}/documentos/subida`, r.id, f, {
+          documento: documento.trim(), codigo_acceso: codigoAcceso.trim(),
+        })
+        if ('error' in up) {
+          toast.error(up.error)
+          return
+        }
+        documentosSubidos.push(up)
+      }
+      setSubiendoDocs(null)
       const res = await fetch(`/api/eventos/${evento.slug}/inscribir`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1380,6 +1475,9 @@ export function EventoForm({
           // Fase 3: la tienda y las cuotas. El server re-decide precio, cupo y plan.
           items: itemsElegidos.map((it) => ({ concepto_id: it.concepto.id, cantidad: it.sel.cantidad, opcion: it.sel.opcion || null })),
           planes: planesElegidos,
+          codigo_acceso: codigoAcceso.trim(),
+          documentos: documentosSubidos,
+          anotaciones: anotVal,
         }),
       })
       const data = await res.json()
@@ -1412,11 +1510,13 @@ export function EventoForm({
       setResultado({
         ...(data.inscripcion as Resultado),
         mail_mask: (data.mail_mask as string | null) ?? null,
+        documentacion: (data.documentacion as Resultado['documentacion']) ?? null,
       })
     } catch {
       toast.error('Error de conexión')
     } finally {
       setEnviando(false)
+      setSubiendoDocs(null)
     }
   }
 
@@ -1583,11 +1683,51 @@ export function EventoForm({
             }}
             disabled={verificando}
           />
-          <button type="button" className="btn-primary shrink-0" onClick={() => void verificar()} disabled={verificando}>
-            {verificando ? <Loader2 className="animate-spin" size={16} /> : <Search size={16} />}
-            {verificando ? 'Buscando…' : 'Verificar'}
-          </button>
+          {!evento.acceso_con_codigo && (
+            <button type="button" className="btn-primary shrink-0" onClick={() => void verificar()} disabled={verificando}>
+              {verificando ? <Loader2 className="animate-spin" size={16} /> : <Search size={16} />}
+              {verificando ? 'Buscando…' : 'Verificar'}
+            </button>
+          )}
         </div>
+        {/* Ingreso con código (87_): cédula + el código personal del mail. */}
+        {evento.acceso_con_codigo && (
+          <div className="mt-3">
+            <label htmlFor="codigo-acceso" className="label-mono block mb-1">Código de acceso</label>
+            <div className="flex items-end gap-3">
+              <input
+                id="codigo-acceso"
+                className="field font-mono uppercase tracking-widest"
+                placeholder="El que te llegó por mail"
+                autoComplete="off"
+                autoCapitalize="characters"
+                maxLength={20}
+                value={codigoAcceso}
+                onChange={(e) => {
+                  setCodigoAcceso(e.target.value.toUpperCase())
+                  setResuelto(null)
+                  setRechazo(null)
+                  limpiarDatosPersona()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    verificar()
+                  }
+                }}
+                disabled={verificando}
+              />
+              <button type="button" className="btn-primary shrink-0" onClick={() => void verificar()} disabled={verificando}>
+                {verificando ? <Loader2 className="animate-spin" size={16} /> : <Search size={16} />}
+                {verificando ? 'Buscando…' : 'Verificar'}
+              </button>
+            </div>
+            <p className="text-[12px] text-ink-3 mt-1">
+              Es personal y va en el mail de información del evento.
+              {evento.email_contacto ? <> Si no lo tenés, escribí a <span className="break-all">{evento.email_contacto}</span>.</> : null}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Rechazado por la política de admisión del evento. Reemplaza al paso 2:
@@ -2206,6 +2346,29 @@ export function EventoForm({
             <p className="border-t border-line pt-4 text-sm text-ink-2">
               El costo lo informa la organización. Ahora te preinscribís y reservás tu lugar; el
               importe te lo comunican después.
+            </p>
+          )}
+
+          <AnotacionesEvento
+            campos={evento.anotaciones_campos}
+            valores={anotVal}
+            onChange={setAnotVal}
+            resaltar={anotResaltar}
+            deshabilitado={enviando}
+          />
+
+          <DocumentosEvento
+            requeridos={evento.documentos_requeridos}
+            seleccion={docsSel}
+            onChange={setDocsSel}
+            despues={docsDespues}
+            onDespues={setDocsDespues}
+            resaltar={docsResaltar}
+            deshabilitado={enviando}
+          />
+          {subiendoDocs && (
+            <p className="flex items-center gap-2 text-sm text-ink-2">
+              <Loader2 className="animate-spin" size={14} /> {subiendoDocs}
             </p>
           )}
 

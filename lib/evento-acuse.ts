@@ -121,6 +121,8 @@ export interface EnviarAcuseParams {
   cambios?: CambioDato[]
   /** Origen público (https://host) para armar el link al registro de pago. */
   origen?: string | null
+  /** Documentación del evento (87_): token del link /r/ y obligatorios que faltan. */
+  documentacion?: { token: string; pendientes: string[]; pide_documentos?: boolean } | null
 }
 
 /**
@@ -268,7 +270,7 @@ export interface AcusePreparado {
  * entrada emitida); null = el mail sale sin el bloque de entrada.
  */
 export function prepararAcuse(
-  { evento, cfg, documento, nombre, apellido, inscripcion, cambios = [], origen }: Omit<EnviarAcuseParams, 'destino'>,
+  { evento, cfg, documento, nombre, apellido, inscripcion, cambios = [], origen, documentacion }: Omit<EnviarAcuseParams, 'destino'>,
   empresa: ReciboEventoEmailData['empresa'],
   entrada: EntradaRecibo | null,
 ): AcusePreparado {
@@ -379,6 +381,9 @@ export function prepararAcuse(
     urlPago,
     referenciaDeclarada: inscripcion.referencia_transferencia,
     cambios,
+    documentacion: documentacion && origen
+      ? { url: `${origen}/r/${documentacion.token}`, pendientes: documentacion.pendientes, pide_documentos: documentacion.pide_documentos !== false }
+      : null,
   }
 
   // Plantilla propia del evento (si la cargaron en /configuracion/eventos).
@@ -397,6 +402,7 @@ export function prepararAcuse(
     referencia: inscripcion.numero ?? '',
     datos_deposito: datosDeposito ?? '',
     importe_a_pagar: importeAPagarTexto(data),
+    link_documentacion: data.documentacion?.url ?? '',
   }
   const varsHtml = Object.fromEntries(
     Object.entries(varsTexto).map(([k, v]) => [k, escapeHtml(v)]),

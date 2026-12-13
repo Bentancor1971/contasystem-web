@@ -48,6 +48,9 @@ const PUBLIC_PATHS = [
   '/i/',
   '/api/inscripcion/',
   '/d/',
+  // Documentación de una inscripción a evento (/r/, 87_): llega por mail.
+  '/r/',
+  '/api/documentacion/',
 ]
 
 // Rutas realmente SIN sesión (inscripción / certificados públicos): acá nunca
@@ -75,6 +78,9 @@ const PUBLIC_SIN_SESION = [
   '/i/',
   '/api/inscripcion/',
   '/d/',
+  // Documentación de una inscripción a evento (/r/, 87_): llega por mail.
+  '/r/',
+  '/api/documentacion/',
 ]
 
 /**
@@ -115,6 +121,9 @@ const SIN_CACHE = [
   '/i/',
   '/api/inscripcion/',
   '/d/',
+  // Documentación de una inscripción a evento (/r/, 87_): llega por mail.
+  '/r/',
+  '/api/documentacion/',
 ]
 
 // Auto-login SÓLO en desarrollo: con estas credenciales seteadas, el middleware

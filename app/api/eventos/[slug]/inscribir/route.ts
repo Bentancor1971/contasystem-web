@@ -47,6 +47,13 @@ import { enviarAcuseInscripcion, origenPublico } from '@/lib/evento-acuse'
 import { LIMITES, permitido, RESPUESTA_429 } from '@/lib/rate-limit'
 import { cuotasPosibles, enCuotasDe, esModoTotal, normalizarConceptos, precioConcepto } from '@/lib/eventos-conceptos'
 import type { CambioDato } from '@/lib/recibo-evento-email'
+import {
+  codigoAccesoValido, crearLinkDocumentacion, MENSAJE_CODIGO_INVALIDO,
+  normalizarArchivos, obligatoriosSinArchivo, registrarArchivos,
+} from '@/lib/eventos-documentacion'
+import {
+  anotacionesObligatoriasVacias, normalizarCamposAnotacion, normalizarDocumentosRequeridos, normalizarValoresAnotacion,
+} from '@/lib/eventos-documentacion-types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -82,6 +89,12 @@ interface Body {
    */
   items?: unknown
   planes?: unknown
+  /** Código personal del evento (87_), si el evento exige ingreso con código. */
+  codigo_acceso?: unknown
+  /** Archivos ya subidos al buzón (87_): [{requisito_id, path, nombre, mime, tamanio}]. */
+  documentos?: unknown
+  /** Lo escrito en los campos de anotación de la persona (87_): {campo_id: texto}. */
+  anotaciones?: unknown
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
@@ -143,6 +156,19 @@ export async function POST(
     }
     if (evento.estado !== 'abierto') {
       return NextResponse.json({ error: 'Las inscripciones están cerradas' }, { status: 409 })
+    }
+    // Ingreso con código (87_): mismo chequeo que /lookup, re-decidido acá.
+    if (evento.acceso_con_codigo === true && !(await codigoAccesoValido(admin, evento.id, documento, str(body.codigo_acceso)))) {
+      return NextResponse.json({ error: MENSAJE_CODIGO_INVALIDO, codigo_invalido: true }, { status: 403 })
+    }
+    const documentosRequeridos = normalizarDocumentosRequeridos(evento.documentos_requeridos)
+    const archivosDocs = normalizarArchivos(body.documentos, documentosRequeridos)
+    // Anotaciones (13/12/2026): sólo los campos que completa la persona; los obligatorios, llenos.
+    const camposAnotacion = normalizarCamposAnotacion(evento.anotaciones_campos)
+    const valoresAnotacion = normalizarValoresAnotacion(body.anotaciones, camposAnotacion)
+    const anotacionesVacias = anotacionesObligatoriasVacias(camposAnotacion, valoresAnotacion)
+    if (anotacionesVacias.length) {
+      return NextResponse.json({ error: `Completá: ${anotacionesVacias.join(', ')}.` }, { status: 400 })
     }
 
     // Moneda de la inscripción. La elige la persona, pero se re-valida acá igual
@@ -802,6 +828,28 @@ export async function POST(
     const numeroSorteo =
       inserted.numero_sorteo == null ? null : Number(inserted.numero_sorteo)
 
+    // ── Documentación (87_): el link /r/ de esta inscripción y los archivos que
+    //    ya subió. Un error acá no tumba la inscripción —ya está guardada—: sin
+    //    link, el desktop lo crea en la próxima sincronización.
+    //    Las anotaciones que ve la persona usan el mismo link.
+    let documentacion: { token: string; pendientes: string[]; pide_documentos: boolean } | null = null
+    if (documentosRequeridos.length > 0 || camposAnotacion.length > 0) {
+      const token = await crearLinkDocumentacion(admin, {
+        empresaId: evento.empresa_id, eventoId: evento.id, inscripcionRemotaId: String(inserted.id),
+        nombreVisible: `${nombre} ${apellido}`.trim(), anotaciones: valoresAnotacion,
+      })
+      if (token) {
+        const n = archivosDocs.length
+          ? await registrarArchivos(admin, { token, empresaId: evento.empresa_id, eventoId: evento.id, origen: 'inscripcion', archivos: archivosDocs })
+          : 0
+        if (n < archivosDocs.length) console.error('[inscribir] archivos no registrados:', archivosDocs.length - n)
+        documentacion = {
+          token, pendientes: obligatoriosSinArchivo(documentosRequeridos, archivosDocs),
+          pide_documentos: documentosRequeridos.length > 0,
+        }
+      }
+    }
+
     // ── Acuse de inscripción por email. Va al mail ingresado por la persona
     //    (que puede diferir del de la ficha) o, si no puso, al de la ficha. El
     //    armado del mail es el mismo que usa el reenvío de copia (lib/evento-acuse).
@@ -876,6 +924,7 @@ export async function POST(
           },
           cambios,
           origen,
+          documentacion,
         }).then((acuse) => {
           if (!acuse.ok && acuse.motivo === 'error') {
             console.error('[inscribir] acuse no enviado:', acuse.error)
@@ -887,6 +936,9 @@ export async function POST(
     return NextResponse.json({
       ok: true,
       mail_mask: mailMask,
+      documentacion: documentacion
+        ? { url: `/r/${documentacion.token}`, pendientes: documentacion.pendientes, pide_documentos: documentacion.pide_documentos }
+        : null,
       inscripcion: {
         numero: inserted.numero as string | null,
         categoria_nombre: inserted.categoria_nombre as string | null,

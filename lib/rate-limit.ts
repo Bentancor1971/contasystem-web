@@ -289,6 +289,12 @@ export const LIMITES = {
   portalValidar: { nombre: 'portal_validar', limite: 20, ventanaSegundos: 60 },
   /** Pedir la subida de un comprobante (cada una habilita UN PUT a Storage). */
   portalSubir: { nombre: 'portal_subir', limite: 10, ventanaSegundos: 300 },
+  /** Documentación de eventos (87_): pedir una subida, en el alta o desde /r/. Hasta 10 documentos × 5 archivos. */
+  documentosSubir: { nombre: 'documentos_subir', limite: 60, ventanaSegundos: 600 },
+  /** Registrar lo subido desde /r/. */
+  documentosRegistrar: { nombre: 'documentos_registrar', limite: 20, ventanaSegundos: 600 },
+  /** Corregir las anotaciones desde /r/. */
+  anotacionesGuardar: { nombre: 'anotaciones_guardar', limite: 30, ventanaSegundos: 600 },
   /** Declarar un pago o sumar un concepto. */
   portalEnviar: { nombre: 'portal_enviar', limite: 10, ventanaSegundos: 300 },
 
