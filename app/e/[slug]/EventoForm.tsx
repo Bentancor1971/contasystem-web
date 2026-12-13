@@ -421,10 +421,17 @@ export function EventoForm({
   // socio al día: el lookup entrega los `*_mask` a cualquiera que resuelva (ver
   // ResolucionPublica), y el server completa por `part.encontrado`, no por tipo.
   // Cada `*EnFicha` es true sólo si ese dato existe en la ficha.
-  const nombreEnFicha = !!resuelto?.nombre_mask
-  const apellidoEnFicha = !!resuelto?.apellido_mask
-  const mailEnFicha = !!resuelto?.mail_mask
-  const telefonoEnFicha = !!resuelto?.telefono_mask
+  // En un evento con ingreso por código, validado el código, el lookup manda
+  // además los datos EN CLARO (`datos_ficha`): se muestran completos.
+  const fichaEnClaro = resuelto?.datos_ficha ?? null
+  const nombreFicha = (fichaEnClaro ? fichaEnClaro.nombre : resuelto?.nombre_mask) || null
+  const apellidoFicha = (fichaEnClaro ? fichaEnClaro.apellido : resuelto?.apellido_mask) || null
+  const mailFicha = (fichaEnClaro ? fichaEnClaro.mail : resuelto?.mail_mask) || null
+  const telefonoFicha = (fichaEnClaro ? fichaEnClaro.telefono : resuelto?.telefono_mask) || null
+  const nombreEnFicha = !!nombreFicha
+  const apellidoEnFicha = !!apellidoFicha
+  const mailEnFicha = !!mailFicha
+  const telefonoEnFicha = !!telefonoFicha
   // Hay al menos un dato traído de la ficha: habilita el aviso de "no se editan acá".
   const hayDatosEnFicha =
     nombreEnFicha || apellidoEnFicha || mailEnFicha || telefonoEnFicha
@@ -1793,12 +1800,19 @@ export function EventoForm({
             <Leyenda html={leyendas.datos_ficha}>
               <p className="flex items-start gap-2 text-[13px] text-ink-2 border border-line rounded-lg bg-paper-2 px-4 py-3">
                 <Info size={15} className="mt-0.5 shrink-0" />
-                <span>
-                  Tus datos ya están registrados (los mostramos parcialmente para que los
-                  reconozcas) y no se pueden editar acá: usamos los de tu ficha, y el mail de
-                  confirmación llega con tus datos reales. Sólo tenés que completar lo que falte.
-                  Si alguno cambió, escribinos por correo y lo actualizamos.
-                </span>
+                {fichaEnClaro ? (
+                  <span>
+                    Estos son los datos de tu ficha. No se pueden editar acá: si alguno cambió,
+                    escribinos por correo y lo actualizamos. Sólo tenés que completar lo que falte.
+                  </span>
+                ) : (
+                  <span>
+                    Tus datos ya están registrados (los mostramos parcialmente para que los
+                    reconozcas) y no se pueden editar acá: usamos los de tu ficha, y el mail de
+                    confirmación llega con tus datos reales. Sólo tenés que completar lo que falte.
+                    Si alguno cambió, escribinos por correo y lo actualizamos.
+                  </span>
+                )}
               </p>
             </Leyenda>
           )}
@@ -1832,7 +1846,7 @@ export function EventoForm({
             <div>
               <label htmlFor="nombre" className="label-mono block mb-1">Nombre</label>
               {nombreEnFicha ? (
-                <DatoDeFicha id="nombre" valor={resuelto!.nombre_mask!} />
+                <DatoDeFicha id="nombre" valor={nombreFicha!} />
               ) : (
                 <input
                   id="nombre"
@@ -1853,7 +1867,7 @@ export function EventoForm({
                   Apellido{cfg.apellido_obligatorio && !apellidoEnFicha ? ' *' : ''}
                 </label>
                 {apellidoEnFicha ? (
-                  <DatoDeFicha id="apellido" valor={resuelto!.apellido_mask!} />
+                  <DatoDeFicha id="apellido" valor={apellidoFicha!} />
                 ) : (
                   <input
                     id="apellido"
@@ -1875,7 +1889,7 @@ export function EventoForm({
                   Email{cfg.email_obligatorio && !mailEnFicha ? ' *' : ''}
                 </label>
                 {mailEnFicha ? (
-                  <DatoDeFicha id="mail" valor={resuelto!.mail_mask!} />
+                  <DatoDeFicha id="mail" valor={mailFicha!} />
                 ) : (
                   <input
                     id="mail"
@@ -1902,7 +1916,7 @@ export function EventoForm({
                   Celular{cfg.telefono_obligatorio && !telefonoEnFicha ? ' *' : ''}
                 </label>
                 {telefonoEnFicha ? (
-                  <DatoDeFicha id="telefono" valor={resuelto!.telefono_mask!} />
+                  <DatoDeFicha id="telefono" valor={telefonoFicha!} />
                 ) : (
                   <input
                     id="telefono"

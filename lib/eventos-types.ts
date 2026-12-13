@@ -1015,6 +1015,21 @@ export interface ResolucionPublica {
    * Ver lib/cedula.
    */
   cedula_invalida: boolean
+  /**
+   * Los datos de la ficha EN CLARO. Sólo viajan en un evento con ingreso por
+   * código (87_) y después de validar el código personal: ese código llegó al
+   * mail de la ficha, así que quien lo tiene es la persona (pedido del
+   * 13/12/2026). En cualquier otro caso es null y valen los `*_mask`.
+   */
+  datos_ficha: DatosFichaVerificada | null
+}
+
+/** Datos de la ficha que ve quien entró con cédula + código (ResolucionPublica). */
+export interface DatosFichaVerificada {
+  nombre: string
+  apellido: string
+  mail: string
+  telefono: string
 }
 
 /**
@@ -1036,6 +1051,8 @@ export interface InscripcionPrevia {
    * Nombre y apellido ENMASCARADOS tal como quedaron en la inscripción (ej.
    * "MA••• BE•••"). Sirve para que la persona reconozca su registro sin que el
    * dato en claro baje a un endpoint público. null si la inscripción no tiene nombre.
+   * En un evento con ingreso por código, validado el código, va en claro (igual
+   * que `mail_mask`): ver `datos_ficha` en ResolucionPublica.
    */
   nombre_mask: string | null
   categoria_nombre: string | null

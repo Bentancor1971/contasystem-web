@@ -1169,6 +1169,8 @@ export async function buscarInscripcionPrevia(
   admin: SupabaseClient,
   eventoId: string,
   documento: string,
+  /** Con el código personal ya validado: nombre y mail en claro (ver `datos_ficha`). */
+  opts: { enClaro?: boolean } = {},
 ): Promise<InscripcionPrevia | null> {
   const { data: filas, error } = await admin
     .from('inscripciones_evento_remoto')
@@ -1181,7 +1183,11 @@ export async function buscarInscripcionPrevia(
   if (error) throw new Error(`Error buscando inscripción previa: ${error.message}`)
   const data = elegirVigente(filas ?? [])
   if (!data) return null
-  return previaDeFila(admin, data)
+  const previa = await previaDeFila(admin, data)
+  if (!opts.enClaro) return previa
+  const nombre = `${(data.nombre as string | null) ?? ''} ${(data.apellido as string | null) ?? ''}`.trim()
+  const mail = ((data.mail as string | null) ?? '').trim()
+  return { ...previa, nombre_mask: nombre || null, mail_mask: mail || null }
 }
 
 /**
@@ -1327,6 +1333,11 @@ export function proyectarResolucionPublica(
     inscripcionPrevia?: InscripcionPrevia | null
     /** Política del evento. Por defecto 'todos' (no restringe). */
     registroPermitido?: RegistroPermitido
+    /**
+     * Sólo con el código personal ya validado (evento con ingreso por código):
+     * agrega `datos_ficha` con los datos en claro. Lo decide la ruta, no el cliente.
+     */
+    datosEnClaro?: boolean
   },
 ): ResolucionPublica {
   // Los masks se entregan a TODO el padrón, no sólo al socio al día: quien tiene
@@ -1349,6 +1360,9 @@ export function proyectarResolucionPublica(
     // El DV sólo se exige a quien no está en el padrón (ver lib/cedula). Se
     // avisa acá para que no complete todo el formulario y recién ahí se entere.
     cedula_invalida: !r.encontrado && !esCedulaUruguayaValida(opts.documento),
+    datos_ficha: opts.datosEnClaro && enPadron
+      ? { nombre: r.nombre.trim(), apellido: r.apellido.trim(), mail: r.mail.trim(), telefono: r.telefono.trim() }
+      : null,
   }
 }
 

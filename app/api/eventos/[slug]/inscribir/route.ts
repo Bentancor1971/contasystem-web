@@ -886,7 +886,11 @@ export async function POST(
     const casillaAcuse = destinoMail
       ? await loadGmailAccountForEmpresa(admin, evento.empresa_id)
       : null
-    const mailMask = casillaAcuse && destinoMail ? maskMail(destinoMail) : null
+    // Con ingreso por código (validado al entrar a esta ruta) la persona ve su
+    // propio mail en claro, igual que en el formulario (`datos_ficha`).
+    const mailMask = casillaAcuse && destinoMail
+      ? (evento.acceso_con_codigo === true ? destinoMail : maskMail(destinoMail))
+      : null
 
     if (destinoMail && casillaAcuse) {
       const origen = origenPublico(req)

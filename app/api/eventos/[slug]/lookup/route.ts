@@ -77,21 +77,27 @@ export async function POST(
       }
     }
 
+    // Llegar hasta acá en un evento con código = el código personal es válido:
+    // quien lo tiene lo recibió en el mail de la ficha, así que ve sus datos en
+    // claro (pedido del 13/12/2026). Sin código siguen enmascarados.
+    const enClaro = evento.acceso_con_codigo === true
+
     const [r, previa] = await Promise.all([
       resolverParticipante(admin, evento, documentoRaw),
       // Si ya se inscribió, se avisa acá (con su modalidad y estado de pago) en
       // vez de dejar que llene todo el formulario y choque con el 409 al enviar.
-      buscarInscripcionPrevia(admin, evento.id, documentoRaw),
+      buscarInscripcionPrevia(admin, evento.id, documentoRaw, { enClaro }),
     ])
 
     // Proyección pública: tipo + categoría + datos ENMASCARADOS. El dato en
-    // claro (nombre/mail/socio_id/cuotas) nunca se serializa — este endpoint no
-    // tiene autenticación (ver ResolucionPublica y proyectarResolucionPublica).
+    // claro (nombre/mail/socio_id/cuotas) no se serializa salvo con el código
+    // validado (`datos_ficha`); socio_id y cuotas, nunca (ver ResolucionPublica).
     return NextResponse.json(
       proyectarResolucionPublica(r, {
         documento: documentoRaw,
         inscripcionPrevia: previa,
         registroPermitido: normalizarRegistroPermitido(evento.registro_permitido),
+        datosEnClaro: enClaro,
       }),
     )
   } catch (err) {
