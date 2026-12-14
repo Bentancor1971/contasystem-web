@@ -84,7 +84,9 @@ export default async function DocumentacionPage({ params }: { params: Promise<{ 
           {nombre ? `Hola, ${nombre}` : vista.requeridos.length ? 'Tu documentación' : 'Tu inscripción'}
         </h1>
         <p className="text-ink-2 text-[17px] leading-relaxed">
-          {vista.requeridos.length
+          {vista.requeridos.length && vista.evento.presentacion_unica
+            ? 'Acá ves lo que nos mandaste al inscribirte y cómo quedó cada documento.'
+            : vista.requeridos.length
             ? 'Acá ves lo que pide el evento, lo que ya nos mandaste y cómo quedó cada documento. Si algo quedó observado, subilo de nuevo.'
             : 'Acá ves lo que nos contaste al inscribirte y las novedades que te deje la organización.'}
         </p>

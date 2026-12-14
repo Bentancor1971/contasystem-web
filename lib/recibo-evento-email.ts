@@ -159,6 +159,11 @@ export interface ReciboEventoEmailData {
    * pide_documentos=false: el link es sólo por las anotaciones (13/12/2026).
    */
   documentacion?: { url: string; pendientes: string[]; pide_documentos?: boolean } | null
+  /**
+   * Postulación (88_): en un registro sin costo todavía no confirmado, el
+   * saludo y el asunto dicen "postulación" y `texto` reemplaza el "te esperamos".
+   */
+  postulacion?: { texto: string } | null
 }
 
 function esc(s: string): string {
@@ -472,6 +477,10 @@ export function renderReciboEventoEmail(
   // Ya confirmada: no hay trámite pendiente que reclamarle a nadie. Apaga los
   // dos bloques de pago y el botón de "registrar mi pago".
   const confirmada = d.confirmada === true
+  // Postulación (88_): sólo en el registro sin costo que espera la decisión.
+  const postulacion = !soloSorteo && !confirmada && registroSinCosto && d.postulacion ? d.postulacion : null
+  const etiquetaNumero = postulacion ? 'N.º de postulación' : 'N.º de inscripción'
+  const modalidadSinCosto = postulacion ? 'Postulación' : 'Registro sin costo'
   const entrada = d.entrada ?? null
   // El importe de la inscripción va en su propia fila, como los demás
   // conceptos: el total de arriba tiene que poder rearmarse sumando las filas.
@@ -496,6 +505,8 @@ export function renderReciboEventoEmail(
                   : 'Tu registro quedó guardado.')
                 : confirmada
                 ? `Tu inscripción está confirmada. No tenés que hacer nada más; te esperamos.${entrada ? ' Abajo va tu entrada al evento.' : ''}`
+                : postulacion
+                ? `Recibimos tu postulación a <strong>${esc(d.eventoNombre)}</strong>. ${esc(postulacion.texto)}`
                 : registroSinCosto
                 ? 'Tu inscripción quedó registrada. No tenés que hacer nada más; te esperamos. Próximamente recibirás confirmación definitiva.'
                 : esTransferencia
@@ -600,10 +611,10 @@ export function renderReciboEventoEmail(
                 ${d.llevaTransporte || d.transporteImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Transporte</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}</td></tr>` : ''}
                 ${d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Alimentación</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${d.alimentacionTipo ? esc(d.alimentacionTipo) : 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}</td></tr>` : ''}
                 ${(d.otrosConceptos || []).map(o => `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">${esc(o.nombre)}</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${o.cantidad > 1 ? `${o.cantidad} · ` : ''}${o.opcion ? `${esc(o.opcion)} · ` : ''}${aDefinir ? 'Sí' : o.importe > 0 ? formatImporte(o.importe, M) : 'sin costo'}${o.cuotas && o.cuotas > 0 ? ` · en ${o.cuotas} cuota${o.cuotas === 1 ? '' : 's'}` : ''}</td></tr>`).join('')}
-                <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Modalidad</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : etiquetaReserva}</td></tr>
+                <tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Modalidad</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${registroSinCosto ? modalidadSinCosto : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : etiquetaReserva}</td></tr>
                 ${confirmada ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">Estado</td><td style="padding:10px 16px;font-size:14px;color:#15803d;font-weight:bold;">Confirmada</td></tr>` : ''}
                 ${confirmada && esTransferencia && d.referenciaDeclarada ? `<tr style="background-color:#fafafa;"><td style="padding:10px 16px;font-size:13px;color:#94949b;">Referencia declarada</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};">${esc(d.referenciaDeclarada)}</td></tr>` : ''}
-                ${(registroSinCosto || confirmada) && d.numero ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">N.º de inscripción</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.numero)}</td></tr>` : ''}
+                ${(registroSinCosto || confirmada) && d.numero ? `<tr><td style="padding:10px 16px;font-size:13px;color:#94949b;">${etiquetaNumero}</td><td style="padding:10px 16px;font-size:14px;color:${C.grayText};font-weight:bold;">${esc(d.numero)}</td></tr>` : ''}
               </table>
             </td>
           </tr>
@@ -655,6 +666,8 @@ export function renderReciboEventoEmail(
     ? `Registro confirmado para el sorteo — ${d.eventoNombre}`
     : confirmada
     ? `Inscripción confirmada — ${d.eventoNombre}`
+    : postulacion
+    ? `Postulación recibida — ${d.eventoNombre}`
     : registroSinCosto
     ? `Inscripción registrada — ${d.eventoNombre}`
     : esTransferencia
@@ -666,7 +679,7 @@ export function renderReciboEventoEmail(
   const html = baseLayout(d.empresa, contenido, b)
 
   const lineas: string[] = [
-    `${soloSorteo ? 'Registro confirmado para el sorteo' : confirmada ? 'Inscripción confirmada' : registroSinCosto ? 'Inscripción registrada' : esTransferencia ? 'Inscripción con pago declarado' : porDeposito && !aDefinir ? 'Inscripción registrada: cómo pagar' : 'Preinscripción'} — ${d.eventoNombre}`,
+    `${soloSorteo ? 'Registro confirmado para el sorteo' : confirmada ? 'Inscripción confirmada' : postulacion ? 'Postulación recibida' : registroSinCosto ? 'Inscripción registrada' : esTransferencia ? 'Inscripción con pago declarado' : porDeposito && !aDefinir ? 'Inscripción registrada: cómo pagar' : 'Preinscripción'} — ${d.eventoNombre}`,
     '',
     `Hola ${d.socioNombre},`,
     soloSorteo
@@ -675,6 +688,8 @@ export function renderReciboEventoEmail(
         : 'Tu registro quedó guardado.')
       : confirmada
       ? `Tu inscripción está confirmada. No tenés que hacer nada más; te esperamos.${entrada ? ' Abajo va tu entrada al evento.' : ''}`
+      : postulacion
+      ? `Recibimos tu postulación a ${d.eventoNombre}. ${postulacion.texto}`
       : registroSinCosto
       ? 'Tu inscripción quedó registrada. No tenés que hacer nada más; te esperamos. Próximamente recibirás confirmación definitiva.'
       : esTransferencia
@@ -688,9 +703,9 @@ export function renderReciboEventoEmail(
     d.llevaTransporte || d.transporteImporte > 0 ? `Transporte: ${aDefinir ? 'Sí' : d.transporteImporte > 0 ? formatImporte(d.transporteImporte, M) : 'Sí · sin costo'}` : '',
     d.llevaAlimentacion || d.alimentacionTipo || d.alimentacionImporte > 0 ? `Alimentación: ${d.alimentacionTipo || 'Sí'}${d.alimentacionImporte > 0 && !aDefinir ? ` · ${formatImporte(d.alimentacionImporte, M)}` : ''}` : '',
     ...(d.otrosConceptos || []).map(o => `${o.nombre}: ${o.cantidad > 1 ? `${o.cantidad} · ` : ''}${o.opcion ? `${o.opcion} · ` : ''}${aDefinir ? 'Sí' : o.importe > 0 ? formatImporte(o.importe, M) : 'sin costo'}${o.cuotas && o.cuotas > 0 ? ` · en ${o.cuotas} cuota${o.cuotas === 1 ? '' : 's'}` : ''}`),
-    `Modalidad: ${registroSinCosto ? 'Registro sin costo' : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : etiquetaReserva}`,
+    `Modalidad: ${registroSinCosto ? modalidadSinCosto : esTransferencia ? (confirmada ? 'Pago realizado' : 'Pago realizado (a verificar)') : etiquetaReserva}`,
     confirmada ? 'Estado: Confirmada' : '',
-    registroSinCosto || confirmada ? (d.numero ? `N.º de inscripción: ${d.numero}` : '') : '',
+    registroSinCosto || confirmada ? (d.numero ? `${etiquetaNumero}: ${d.numero}` : '') : '',
     registroSinCosto ? '' : aDefinir ? 'Costo: lo informa la organización' : `Total: ${formatImporte(d.total, M)}${resumenCuotas ? ` (${resumenCuotas})` : ''}`,
   ].filter(Boolean)
   // Cómo pagar va arriba, después del saludo, como en el HTML.

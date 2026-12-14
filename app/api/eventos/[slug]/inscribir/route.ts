@@ -52,7 +52,7 @@ import {
   normalizarArchivos, obligatoriosSinArchivo, registrarArchivos,
 } from '@/lib/eventos-documentacion'
 import {
-  anotacionesObligatoriasVacias, normalizarCamposAnotacion, normalizarDocumentosRequeridos, normalizarValoresAnotacion,
+  anotacionesObligatoriasVacias, normalizarCamposAnotacion, normalizarDocumentosRequeridos, normalizarValoresAnotacion, presentacionUnicaDe,
 } from '@/lib/eventos-documentacion-types'
 
 export const runtime = 'nodejs'
@@ -163,6 +163,15 @@ export async function POST(
     }
     const documentosRequeridos = normalizarDocumentosRequeridos(evento.documentos_requeridos)
     const archivosDocs = normalizarArchivos(body.documentos, documentosRequeridos)
+    // Presentación única (88_): no hay link para mandar lo que falta después,
+    // así que los obligatorios se exigen acá (el formulario ya lo hace).
+    const presentacionUnica = presentacionUnicaDe(evento)
+    if (presentacionUnica) {
+      const faltan = obligatoriosSinArchivo(documentosRequeridos, archivosDocs)
+      if (faltan.length) {
+        return NextResponse.json({ error: `Falta adjuntar: ${faltan.join(', ')}.` }, { status: 400 })
+      }
+    }
     // Anotaciones (13/12/2026): sólo los campos que completa la persona; los obligatorios, llenos.
     const camposAnotacion = normalizarCamposAnotacion(evento.anotaciones_campos)
     const valoresAnotacion = normalizarValoresAnotacion(body.anotaciones, camposAnotacion)
@@ -940,7 +949,8 @@ export async function POST(
     return NextResponse.json({
       ok: true,
       mail_mask: mailMask,
-      documentacion: documentacion
+      // Presentación única (88_): la pantalla final no ofrece el link /r/.
+      documentacion: documentacion && !presentacionUnica
         ? { url: `/r/${documentacion.token}`, pendientes: documentacion.pendientes, pide_documentos: documentacion.pide_documentos }
         : null,
       inscripcion: {

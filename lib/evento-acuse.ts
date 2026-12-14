@@ -18,6 +18,7 @@ import type {
 import { datosDepositoDe, esSoloSorteo, formatNumeroSorteo, simboloDe } from '@/lib/eventos-types'
 import { normalizarDatosDepositoMonedas, normalizarMonedas } from '@/lib/eventos'
 import { esModoTotal, generarCronograma, hoyUruguay, normalizarConceptos, sumarPorVencimiento } from '@/lib/eventos-conceptos'
+import { postulacionDe, presentacionUnicaDe } from '@/lib/eventos-documentacion-types'
 import { buscarEntradaEmitida } from '@/lib/entradas'
 import { loadGmailAccountForEmpresa } from '@/lib/birthday-template-store'
 import { loadEmpresaBranding } from '@/lib/empresa-branding'
@@ -381,9 +382,12 @@ export function prepararAcuse(
     urlPago,
     referenciaDeclarada: inscripcion.referencia_transferencia,
     cambios,
-    documentacion: documentacion && origen
+    // Presentación única (88_): lo adjuntado es definitivo, el acuse no ofrece
+    // el link /r/ (ni el recuadro "Documentación" ni {link_documentacion}).
+    documentacion: documentacion && origen && !presentacionUnicaDe(evento)
       ? { url: `${origen}/r/${documentacion.token}`, pendientes: documentacion.pendientes, pide_documentos: documentacion.pide_documentos !== false }
       : null,
+    postulacion: postulacionDe(evento),
   }
 
   // Plantilla propia del evento (si la cargaron en /configuracion/eventos).

@@ -36,7 +36,7 @@ import { RegistrarPago } from './RegistrarPago'
 import { DocumentosEvento, obligatoriosSinElegir, type SeleccionDocumentos } from './DocumentosEvento'
 import { AnotacionesEvento, anotacionesSinCompletar, type ValoresAnotacion } from './AnotacionesEvento'
 import { subirArchivoDocumento } from '@/lib/documentos-cliente'
-import type { ArchivoDocumentoCliente } from '@/lib/eventos-documentacion-types'
+import type { ArchivoDocumentoCliente, PostulacionPublica } from '@/lib/eventos-documentacion-types'
 
 /**
  * A nivel módulo: el formato no depende de nada por request y crearlo de nuevo
@@ -85,6 +85,7 @@ const BARRA_SORTEO = {
 function describirInscripcionPrevia(
   p: InscripcionPrevia,
   registroSinCosto: boolean,
+  postulacion: PostulacionPublica | null = null,
 ): {
   titulo: string
   detalle: string
@@ -118,6 +119,15 @@ function describirInscripcionPrevia(
       titulo: 'Ya te inscribiste y declaraste el pago',
       detalle:
         'Registramos tu transferencia. La organización la va a verificar para confirmar tu inscripción.',
+      pendientePago: false,
+      rechazada: false,
+    }
+  }
+  // Postulación (88_): todavía la está estudiando la comisión.
+  if (registroSinCosto && postulacion) {
+    return {
+      titulo: 'Ya te postulaste',
+      detalle: `Recibimos tu postulación. ${postulacion.texto}`,
       pendientePago: false,
       rechazada: false,
     }
@@ -792,6 +802,9 @@ export function EventoForm({
             /* No hay a qué asistir: lo que la persona hizo fue entrar al sorteo,
                y eso —no un "te esperamos"— es lo que tiene que leer. */
             <>Registro confirmado para el sorteo de <strong>{evento.nombre}</strong>. Guardá tu número: es el que participa.</>
+          ) : registroSinCosto && evento.postulacion ? (
+            /* Postulación (88_): la comisión decide; nada de "te esperamos". */
+            <>Recibimos tu postulación a <strong>{evento.nombre}</strong>. {evento.postulacion.texto}</>
           ) : registroSinCosto ? (
             <>Te inscribiste a <strong>{evento.nombre}</strong>. Tu registro quedó confirmado; te esperamos.</>
           ) : resultado.datos_deposito && !aDefinir ? (
@@ -1000,7 +1013,7 @@ export function EventoForm({
   // Aviso de "ya estás inscripto": reemplaza al formulario (no hay nada que
   // completar) y le dice CÓMO quedó registrado y si le falta abonar.
   if (yaInscripto) {
-    const info = describirInscripcionPrevia(yaInscripto, registroSinCosto)
+    const info = describirInscripcionPrevia(yaInscripto, registroSinCosto, evento.postulacion)
     // Con precio a definir el total es provisorio (puede ser 0): igual queda algo por pagar.
     const debeAbonar = info.pendientePago && (yaInscripto.total > 0 || aDefinir)
     // La última declaración de pago (docs/eventos-puente-propuesta.md §5): si hay
@@ -1434,7 +1447,8 @@ export function EventoForm({
 
     // Documentación (87_): un obligatorio sin archivo sólo pasa si dijo que lo manda después.
     const docsFaltan = obligatoriosSinElegir(evento.documentos_requeridos, docsSel)
-    if (docsFaltan.length > 0 && !docsDespues) {
+    // Presentación única (88_): no hay "después".
+    if (docsFaltan.length > 0 && (!docsDespues || evento.presentacion_unica)) {
       setDocsResaltar(true)
       toast.error(`Falta adjuntar: ${enumerar(docsFaltan.map((d) => d.nombre))}`)
       document.getElementById('documentos-bloque')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -2379,6 +2393,7 @@ export function EventoForm({
             onDespues={setDocsDespues}
             resaltar={docsResaltar}
             deshabilitado={enviando}
+            presentacionUnica={evento.presentacion_unica}
           />
           {subiendoDocs && (
             <p className="flex items-center gap-2 text-sm text-ink-2">

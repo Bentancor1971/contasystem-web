@@ -6,7 +6,7 @@
 
 import { simboloMoneda } from '@/lib/format'
 import type { ConceptoPublico } from '@/lib/eventos-conceptos'
-import type { CampoAnotacionPublico, DocumentoRequeridoPublico } from '@/lib/eventos-documentacion-types'
+import type { CampoAnotacionPublico, DocumentoRequeridoPublico, PostulacionPublica } from '@/lib/eventos-documentacion-types'
 
 export type TipoParticipante = 'socio' | 'no_socio'
 
@@ -329,6 +329,11 @@ export interface EventoRemoto {
   documentacion_aprobada_requerida?: boolean | null
   /** Ingreso con cédula + código personal del evento (87_). */
   acceso_con_codigo?: boolean | null
+  /** Lo adjuntado al inscribirse es definitivo (88_). Ver `presentacionUnicaDe`. */
+  documentacion_presentacion_unica?: boolean | null
+  /** Registro sin costo que es una postulación (88_). Ver `postulacionDe`. */
+  es_postulacion?: boolean | null
+  texto_acuse?: string | null
   /** Campos de anotación visibles para la persona (87_, JSONB). Ver `normalizarCamposAnotacion`. */
   anotaciones_campos?: unknown
   /** El evento incluye un sorteo (opt-in al inscribirse). Ver docs/supabase/31. */
@@ -793,6 +798,10 @@ export interface EventoPublico {
   documentos_requeridos: DocumentoRequeridoPublico[]
   /** El ingreso exige cédula + el código personal que llegó por mail (87_). */
   acceso_con_codigo: boolean
+  /** La documentación se presenta una sola vez, al inscribirse (88_). */
+  presentacion_unica: boolean
+  /** Postulación (88_): null = inscripción común. */
+  postulacion: PostulacionPublica | null
   /** Campos de anotación que ve la persona (87_). Vacío = ninguno. */
   anotaciones_campos: CampoAnotacionPublico[]
   /** Mail de contacto que cargó el desktop (texto), o null. */
@@ -863,6 +872,8 @@ export interface EventoFormProps {
   conceptos: ConceptoPublico[]
   documentos_requeridos: DocumentoRequeridoPublico[]
   acceso_con_codigo: boolean
+  presentacion_unica: boolean
+  postulacion: PostulacionPublica | null
   anotaciones_campos: CampoAnotacionPublico[]
   /** Mail de contacto del evento: los "consultá con la organización" dicen adónde. */
   email_contacto: string | null
@@ -913,6 +924,8 @@ export function proyectarEventoFormProps(evento: EventoPublico): EventoFormProps
     conceptos: evento.conceptos,
     documentos_requeridos: evento.documentos_requeridos,
     acceso_con_codigo: evento.acceso_con_codigo,
+    presentacion_unica: evento.presentacion_unica,
+    postulacion: evento.postulacion,
     anotaciones_campos: evento.anotaciones_campos,
     email_contacto: evento.email_contacto,
     config: {

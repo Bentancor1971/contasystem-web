@@ -19,7 +19,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { normalizeDocumento } from '@/lib/documento'
 import {
-  MAX_DOCUMENTO_BYTES, MIMES_DOCUMENTO, normalizarCamposAnotacion, normalizarDocumentosRequeridos,
+  MAX_DOCUMENTO_BYTES, MIMES_DOCUMENTO, normalizarCamposAnotacion, normalizarDocumentosRequeridos, presentacionUnicaDe,
   type CampoAnotacionPublico, type DocumentoRequeridoPublico, type EstadoDocumentacionWeb,
 } from '@/lib/eventos-documentacion-types'
 
@@ -167,8 +167,11 @@ export interface VistaDocumentacion {
   habilitado: boolean
   nombre_visible: string
   empresa_id: string
-  /** abierto = recibe documentación (abierto o cerrado); inscripcion_abierta = sólo 'abierto' (corregir anotaciones). */
-  evento: { id: string; nombre: string; fecha: string | null; abierto: boolean; inscripcion_abierta: boolean }
+  /**
+   * abierto = recibe documentación (abierto o cerrado); inscripcion_abierta = sólo 'abierto' (corregir anotaciones).
+   * presentacion_unica (88_): lo presentado al inscribirse es definitivo; las dos anteriores quedan en false.
+   */
+  evento: { id: string; nombre: string; fecha: string | null; abierto: boolean; inscripcion_abierta: boolean; presentacion_unica: boolean }
   requeridos: DocumentoRequeridoPublico[]
   campos: CampoAnotacionPublico[]
   /** Lo vigente de cada campo: el más nuevo entre lo de la persona y lo del desktop. */
@@ -203,11 +206,15 @@ export async function vistaDocumentacion(admin: SupabaseClient, token: string): 
     porReq.set(p.requisito_id, arr)
   }
   const campos = normalizarCamposAnotacion(ev.anotaciones_campos)
+  // Presentación única (88_): el link sólo muestra; las rutas de subida,
+  // registro y anotaciones lo rechazan por estas mismas banderas.
+  const unica = presentacionUnicaDe(ev)
   return {
     token, habilitado: !!cab.habilitado, nombre_visible: cab.nombre_visible || '', empresa_id: cab.empresa_id,
     evento: {
       id: ev.id, nombre: ev.nombre, fecha: ev.fecha_inicio ?? null,
-      abierto: ev.estado === 'abierto' || ev.estado === 'cerrado', inscripcion_abierta: ev.estado === 'abierto',
+      abierto: !unica && (ev.estado === 'abierto' || ev.estado === 'cerrado'), inscripcion_abierta: !unica && ev.estado === 'abierto',
+      presentacion_unica: unica,
     },
     requeridos,
     campos,

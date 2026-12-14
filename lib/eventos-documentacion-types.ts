@@ -15,6 +15,28 @@ export interface DocumentoRequeridoPublico {
   orden: number
 }
 
+/**
+ * Postulación (88_, 14/12/2026): en un registro sin costo, el acuse y la
+ * pantalla final dicen "postulación" y, en vez de "te esperamos", que la
+ * comisión la va a estudiar. `texto` es la frase que sigue a "Recibimos tu
+ * postulación a …" (la propia del evento o la de ejemplo).
+ */
+export const TEXTO_POSTULACION_DEFAULT =
+  'La comisión va a estudiar la información que enviaste y nos vamos a comunicar con vos para informarte el resultado de tu postulación.'
+
+export interface PostulacionPublica {
+  texto: string
+}
+
+export function postulacionDe(ev: { es_postulacion?: boolean | null; texto_acuse?: string | null }): PostulacionPublica | null {
+  if (ev.es_postulacion !== true) return null
+  return { texto: (ev.texto_acuse ?? '').trim() || TEXTO_POSTULACION_DEFAULT }
+}
+
+/** Presentación única (88_): lo adjuntado al inscribirse es definitivo; sin "lo mando después" ni link /r/ para subir. */
+export const presentacionUnicaDe = (ev: { documentacion_presentacion_unica?: boolean | null }): boolean =>
+  ev.documentacion_presentacion_unica === true
+
 /** Tope por archivo: el mismo del bucket. */
 export const MAX_DOCUMENTO_BYTES = 10 * 1024 * 1024
 

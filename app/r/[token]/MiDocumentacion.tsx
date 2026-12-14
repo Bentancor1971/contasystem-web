@@ -143,7 +143,9 @@ export function MiDocumentacion({ token, vistaInicial, abierto }: { token: strin
                   <dd className="text-[15px] text-ink-2 mt-1 whitespace-pre-line">{vista.anotaciones[c.id] || '—'}</dd>
                 </div>
               ))}
-              <p className="text-[12px] text-ink-3">La inscripción ya está cerrada: no se pueden hacer cambios.</p>
+              <p className="text-[12px] text-ink-3">{vista.evento.presentacion_unica
+                ? 'Lo que enviaste al inscribirte ya quedó presentado: no se puede modificar.'
+                : 'La inscripción ya está cerrada: no se pueden hacer cambios.'}</p>
             </dl>
           )}
         </div>
@@ -151,7 +153,9 @@ export function MiDocumentacion({ token, vistaInicial, abierto }: { token: strin
 
       {!abierto && vista.requeridos.length > 0 && (
         <div className="voto-aviso voto-aviso--alto" role="status">
-          <p className="text-ink-2">El evento ya no recibe documentación: acá sólo podés ver cómo quedó lo que mandaste.</p>
+          <p className="text-ink-2">{vista.evento.presentacion_unica
+            ? 'La documentación se presenta una sola vez, al inscribirse: acá sólo podés ver lo que mandaste. Si hay que corregir algo, la organización se va a comunicar con vos.'
+            : 'El evento ya no recibe documentación: acá sólo podés ver cómo quedó lo que mandaste.'}</p>
         </div>
       )}
       {vista.requeridos.map((req) => {

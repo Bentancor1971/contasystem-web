@@ -5,6 +5,7 @@
  * subida la hace EventoForm al confirmar, y el server los anota con la
  * inscripción. Los obligatorios se pueden dejar para después (decisión 2): la
  * persona los manda desde el link /r/ que le llega en el acuse.
+ * Con presentación única (88_) no: no hay link, los obligatorios van ahora.
  */
 import { FileText, Paperclip, X } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -18,7 +19,7 @@ export function obligatoriosSinElegir(requeridos: DocumentoRequeridoPublico[], s
 }
 
 export function DocumentosEvento({
-  requeridos, seleccion, onChange, despues, onDespues, resaltar, deshabilitado,
+  requeridos, seleccion, onChange, despues, onDespues, resaltar, deshabilitado, presentacionUnica = false,
 }: {
   requeridos: DocumentoRequeridoPublico[]
   seleccion: SeleccionDocumentos
@@ -28,6 +29,8 @@ export function DocumentosEvento({
   /** Marcar los obligatorios que faltan (después de un intento de envío). */
   resaltar: boolean
   deshabilitado?: boolean
+  /** Lo adjuntado es definitivo (88_): sin "lo envío después". */
+  presentacionUnica?: boolean
 }) {
   if (requeridos.length === 0) return null
   const faltan = obligatoriosSinElegir(requeridos, seleccion)
@@ -60,11 +63,12 @@ export function DocumentosEvento({
         <p className="label-mono">Documentación</p>
         <p className="text-sm text-ink-2 mt-1">
           Adjuntá lo que pide el evento. PDF o foto según el documento, hasta 10 MB cada archivo.
+          {presentacionUnica && <> <strong>Lo que envíes queda presentado así: después no se puede cambiar ni agregar.</strong></>}
         </p>
       </div>
       {requeridos.map((req) => {
         const elegidos = seleccion[req.id] ?? []
-        const marcado = resaltar && !despues && req.obligatorio && elegidos.length === 0
+        const marcado = resaltar && (presentacionUnica || !despues) && req.obligatorio && elegidos.length === 0
         const lleno = elegidos.length >= req.max_archivos
         return (
           <div key={req.id} className={`rounded-lg border px-4 py-3 ${marcado ? 'border-status-no' : 'border-line'}`}>
@@ -108,11 +112,11 @@ export function DocumentosEvento({
                 />
               </label>
             )}
-            {marcado && <p className="msg-error mt-1">Adjuntalo o marcá que lo enviás después.</p>}
+            {marcado && <p className="msg-error mt-1">{presentacionUnica ? 'Adjuntalo: es obligatorio.' : 'Adjuntalo o marcá que lo enviás después.'}</p>}
           </div>
         )
       })}
-      {(faltan.length > 0 || despues) && (
+      {!presentacionUnica && (faltan.length > 0 || despues) && (
         <label className="flex items-start gap-2 text-sm text-ink-2 cursor-pointer">
           <input type="checkbox" className="mt-1" checked={despues} onChange={(e) => onDespues(e.target.checked)} disabled={deshabilitado} />
           <span>
