@@ -35,6 +35,7 @@ import {
 import { RegistrarPago } from './RegistrarPago'
 import { DocumentosEvento, obligatoriosSinElegir, type SeleccionDocumentos } from './DocumentosEvento'
 import { AnotacionesEvento, anotacionesSinCompletar, type ValoresAnotacion } from './AnotacionesEvento'
+import { RevisionPresentacion, type DocumentoEnRevision } from './RevisionPresentacion'
 import { subirArchivoDocumento } from '@/lib/documentos-cliente'
 import type { ArchivoDocumentoCliente, PostulacionPublica } from '@/lib/eventos-documentacion-types'
 
@@ -355,6 +356,16 @@ export function EventoForm({
   // Documentación (87_): archivos elegidos por documento pedido.
   const [docsSel, setDocsSel] = useState<SeleccionDocumentos>({})
   const [docsDespues, setDocsDespues] = useState(false)
+  // "Revisá tu presentación" (14/12/2026): la foto de lo que se va a enviar.
+  // Se toma al abrir —mientras está abierta el formulario no cambia— y así los
+  // links locales de los archivos no se rehacen en cada render.
+  const [revision, setRevision] = useState<{
+    modalidad: ModalidadInscripcion
+    nombre: string
+    datos: { etiqueta: string; valor: string }[]
+    anotaciones: { nombre: string; valor: string }[]
+    documentos: DocumentoEnRevision[]
+  } | null>(null)
   const [docsResaltar, setDocsResaltar] = useState(false)
   const [subiendoDocs, setSubiendoDocs] = useState<string | null>(null)
   // Anotaciones que completa la persona (87_, 13/12/2026).
@@ -1410,7 +1421,42 @@ export function EventoForm({
     return faltan
   }
 
-  async function enviar(modalidad: ModalidadInscripcion) {
+  /** La inscripción lleva algo que conviene mirar antes de mandar: documentos o anotaciones. */
+  const pideRevision =
+    evento.documentos_requeridos.length > 0 || evento.anotaciones_campos.some((c) => c.visibilidad === 'persona')
+
+  /** Lo que muestra "Revisá tu presentación", con los mismos valores que ve el formulario. */
+  function fotoRevision(alimTipoFinal: string) {
+    const nombreCompleto = [nombre.trim() || nombreFicha || '', apellido.trim() || apellidoFicha || ''].filter(Boolean).join(' ')
+    const datos: { etiqueta: string; valor: string }[] = [
+      { etiqueta: 'Cédula', valor: documento.trim() },
+      { etiqueta: 'Nombre', valor: nombreCompleto },
+    ]
+    const mailVer = mail.trim() || mailFicha || ''
+    const telVer = telefono.trim() || telefonoFicha || ''
+    if (cfg.mostrar_email || mailVer) datos.push({ etiqueta: 'Mail', valor: mailVer })
+    if (cfg.mostrar_telefono || telVer) datos.push({ etiqueta: 'Celular', valor: telVer })
+    if (categoriaVisible && categoriaElegidaNombre) datos.push({ etiqueta: 'Categoría', valor: categoriaElegidaNombre })
+    if (llevaTransporteEfectivo) datos.push({ etiqueta: 'Transporte', valor: 'Sí' })
+    if (llevaAlimentacion) datos.push({ etiqueta: 'Alimentación', valor: alimTipoFinal || 'Sí' })
+    if (participaSorteoEfectivo) datos.push({ etiqueta: 'Sorteo', valor: 'Participa' })
+    return {
+      nombre: nombreCompleto,
+      datos,
+      anotaciones: evento.anotaciones_campos
+        .filter((c) => c.visibilidad === 'persona')
+        .map((c) => ({ nombre: c.nombre, valor: (anotVal[c.id] ?? '').trim() })),
+      documentos: evento.documentos_requeridos.map((r) => ({
+        id: r.id, nombre: r.nombre, obligatorio: r.obligatorio, archivos: docsSel[r.id] ?? [],
+      })),
+    }
+  }
+
+  /**
+   * `confirmado`: viene de "Revisá tu presentación". Sin eso, una inscripción
+   * con documentos o anotaciones primero abre la revisión y no manda nada.
+   */
+  async function enviar(modalidad: ModalidadInscripcion, confirmado = false) {
     // Tipo de alimentación: nunca vacío si el evento ofrece opciones (el select
     // arranca en "Sin restricción"). Sólo hay que exigir el texto de "Otros".
     const alimTipoFinal = llevaAlimentacion
@@ -1452,6 +1498,11 @@ export function EventoForm({
       setDocsResaltar(true)
       toast.error(`Falta adjuntar: ${enumerar(docsFaltan.map((d) => d.nombre))}`)
       document.getElementById('documentos-bloque')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+
+    if (pideRevision && !confirmado) {
+      setRevision({ modalidad, ...fotoRevision(alimTipoFinal) })
       return
     }
 
@@ -1509,6 +1560,7 @@ export function EventoForm({
         if (res.status === 409) {
           const previa = await consultarInscripcionPrevia()
           if (previa) {
+            setRevision(null)
             setYaInscripto(previa)
             return
           }
@@ -1519,6 +1571,7 @@ export function EventoForm({
           // "cerrado". El cupo de TRANSPORTE es distinto — ahí sí alcanza el
           // toast, porque la persona puede reintentar sin marcarlo.
           if (data.error === 'Se completó el cupo del evento') {
+            setRevision(null)
             setCupoAgotado(true)
             return
           }
@@ -1528,6 +1581,7 @@ export function EventoForm({
       }
       // `mail_mask` viaja aparte de `inscripcion` (E9): es del sobre de la
       // respuesta, no del registro guardado.
+      setRevision(null)
       setResultado({
         ...(data.inscripcion as Resultado),
         mail_mask: (data.mail_mask as string | null) ?? null,
@@ -2395,6 +2449,23 @@ export function EventoForm({
             deshabilitado={enviando}
             presentacionUnica={evento.presentacion_unica}
           />
+          {revision && (
+            <RevisionPresentacion
+              evento={evento.nombre}
+              nombre={revision.nombre}
+              datos={revision.datos}
+              anotaciones={revision.anotaciones}
+              documentos={revision.documentos}
+              presentacionUnica={evento.presentacion_unica}
+              enviando={enviando}
+              progreso={subiendoDocs}
+              textoConfirmar={revision.modalidad === 'pago_transferencia'
+                ? 'Confirmar inscripción y pago'
+                : registroSinCosto && evento.postulacion ? 'Confirmar y enviar postulación' : 'Confirmar y enviar'}
+              onVolver={() => setRevision(null)}
+              onConfirmar={() => { void enviar(revision.modalidad, true) }}
+            />
+          )}
           {subiendoDocs && (
             <p className="flex items-center gap-2 text-sm text-ink-2">
               <Loader2 className="animate-spin" size={14} /> {subiendoDocs}
@@ -2433,7 +2504,7 @@ export function EventoForm({
                 disabled={enviando}
               >
                 {enviando ? <Loader2 className="animate-spin" size={16} /> : <Landmark size={16} />}
-                {enviando ? 'Registrando…' : 'Confirmar inscripción y pago'}
+                {enviando ? 'Registrando…' : pideRevision ? 'Revisar antes de enviar' : 'Confirmar inscripción y pago'}
               </button>
               <p className="text-[12px] text-ink-3 text-center">
                 La organización va a verificar la transferencia para confirmar tu inscripción.
@@ -2449,7 +2520,9 @@ export function EventoForm({
               {enviando ? <Loader2 className="animate-spin" size={16} /> : <Ticket size={16} />}
               {enviando
                 ? 'Registrando…'
-                : registroSinCosto || pagoPorDeposito
+                : pideRevision
+                  ? 'Revisar antes de enviar'
+                  : registroSinCosto || pagoPorDeposito
                   ? 'Confirmar inscripción'
                   : 'Confirmar preinscripción'}
             </button>
